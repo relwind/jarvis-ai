@@ -150,7 +150,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    statusText.text = "J'écoute… Parle maintenant en français."
+                    statusText.text = "J'écoute… Prends ton temps, je laisse une pause avant de terminer."
                 }
 
                 override fun onBeginningOfSpeech() {
@@ -208,6 +208,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fr-FR")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                // Tolère les pauses naturelles avant de considérer la phrase terminée.
+                // La prise en charge exacte dépend du service de reconnaissance installé.
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             }
 
