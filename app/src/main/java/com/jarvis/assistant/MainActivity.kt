@@ -55,7 +55,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun beginVoiceTest() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            statusText.text = "La reconnaissance vocale n'est pas disponible sur ce téléphone."
+            statusText.text = "Aucun service de reconnaissance vocale n'est installé. Active ou installe un service vocal Android."
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -66,45 +66,82 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun startRecognition() {
-        speechRecognizer?.destroy()
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also { recognizer ->
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            val recognizer = speechRecognizer ?: run {
+                statusText.text = "Impossible de démarrer le service vocal Android."
+                return
+            }
+
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    statusText.text = "J'écoute… Parle maintenant."
+                    statusText.text = "J'écoute… Parle maintenant en français."
                     listenButton.isEnabled = false
                 }
+
                 override fun onBeginningOfSpeech() {
-                    statusText.text = "Je t'entends."
+                    statusText.text = "Je t'entends… continue."
                 }
+
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
+
                 override fun onEndOfSpeech() {
-                    statusText.text = "Je traite ta phrase…"
+                    statusText.text = "J'ai reçu ta voix. Je cherche les mots…"
                 }
+
                 override fun onError(error: Int) {
-                    statusText.text = "Je n'ai pas compris. Réessaie en appuyant sur le bouton."
                     listenButton.isEnabled = true
+                    statusText.text = when (error) {
+                        SpeechRecognizer.ERROR_AUDIO -> "Erreur du microphone (code 3). Vérifie qu'aucune autre application n'utilise le micro."
+                        SpeechRecognizer.ERROR_CLIENT -> "Le service vocal s'est arrêté (code 5). Réessaie."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "L'autorisation du microphone manque. Autorise le micro dans les paramètres de JARVIS."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Le service vocal ne répond pas sur Internet. Vérifie la connexion et le service Google."
+                        SpeechRecognizer.ERROR_NO_MATCH -> "Aucune parole reconnue (code 7). Le service vocal n'a pas compris la phrase."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Le service vocal est déjà occupé. Attends quelques secondes."
+                        SpeechRecognizer.ERROR_SERVER -> "Le serveur de reconnaissance vocale a échoué. Vérifie la connexion Internet."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Aucune voix détectée (code 6). Le service vocal n'a pas reçu ta parole."
+                        12 -> "La langue française n'est pas prise en charge par le service vocal installé."
+                        13 -> "Le pack de langue française n'est pas disponible. Installe-le dans les paramètres de reconnaissance vocale."
+                        else -> "Erreur du service vocal (code $error)."
+                    }
                 }
+
                 override fun onResults(results: Bundle?) {
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty()
                     resultText.text = if (phrase.isBlank()) "Aucune phrase reconnue." else phrase
-                    statusText.text = if (phrase.isBlank()) "Réessaie." else "Message reçu."
+                    statusText.text = if (phrase.isBlank()) "Le service vocal n'a renvoyé aucun texte." else "Message reçu."
                     listenButton.isEnabled = true
                     if (phrase.isNotBlank()) {
                         textToSpeech?.speak("J'ai compris : $phrase", TextToSpeech.QUEUE_FLUSH, null, "jarvis-confirm")
                     }
                 }
+
                 override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
+
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fr-FR")
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 10000L)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             }
-            statusText.text = "Préparation du microphone…"
+
+            statusText.text = "Démarrage du service vocal…"
+            listenButton.isEnabled = false
             recognizer.startListening(intent)
+        } catch (exception: Exception) {
+            listenButton.isEnabled = true
+            statusText.text = "Impossible de lancer l'écoute : ${exception.javaClass.simpleName}."
         }
     }
 
