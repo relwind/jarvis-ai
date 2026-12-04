@@ -27,7 +27,7 @@ object LocalLlamaNative {
     fun status(): String {
         if (loadError != null) return "Indisponible : $loadError"
         return try {
-            "Moteur natif chargé — llama.cpp ${nativeVersion()}"
+            "Bibliothèque llama.cpp chargée (${nativeVersion()}) — modèle local non installé et génération non activée."
         } catch (error: Throwable) {
             "Erreur d'initialisation : ${error.message ?: error.javaClass.simpleName}"
         }
