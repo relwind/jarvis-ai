@@ -22,11 +22,11 @@ object TranscriptFusion {
         if (sherpa.isBlank() && whisper.isBlank()) {
             return Result(null, true, 0f, "Aucun moteur n'a reconnu la phrase.")
         }
-        if (sherpa.isBlank()) {
-            return Result(whisper, false, 0f, "Sherpa n'a pas fourni de résultat.")
-        }
-        if (whisper.isBlank()) {
-            return Result(sherpa, false, 0f, "Whisper n'a pas fourni de résultat.")
+        if (sherpa.isBlank() || whisper.isBlank()) {
+            return Result(
+                null, true, 0f,
+                "Un seul moteur a reconnu la phrase. Répète-la pour que les deux puissent la vérifier."
+            )
         }
 
         val similarity = similarity(normalize(sherpa), normalize(whisper))
@@ -47,11 +47,9 @@ object TranscriptFusion {
     }
 
     private fun chooseReadable(a: String, b: String): String {
-        // When hypotheses agree, prefer the more complete punctuation/casing without
-        // automatically trusting a longer sentence.
-        val aWords = a.trim().split(Regex("\\s+")).size
-        val bWords = b.trim().split(Regex("\\s+")).size
-        return if (bWords >= aWords) b else a
+        // Sherpa is the streaming lead; Whisper is an independent verifier.
+        // Never select a hypothesis merely because it contains more words.
+        return a
     }
 
     private fun clean(value: String): String =
