@@ -50,7 +50,7 @@ class GeminiChatEngine(
 
                 try {
                     val request = JSONObject()
-                        .put("system_instruction", JSONObject().put(
+                        .put("systemInstruction", JSONObject().put(
                             "parts", JSONArray().put(JSONObject().put(
                                 "text", "Tu es JARVIS, un assistant personnel francophone. " +
                                     "Réponds clairement, naturellement et utilement en français. " +
