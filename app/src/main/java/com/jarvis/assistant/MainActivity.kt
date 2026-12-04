@@ -113,7 +113,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             "Architecture 64 bits : $abi64\n" +
             "RAM totale : ${totalRamMb} Mo | disponible : ${freeRamMb} Mo\n" +
             "Mémoire autorisée par Android pour l'application : ${activityManager.memoryClass} Mo\n" +
-            "Stockage disponible : ${availableStorageMb} Mo"
+            "Stockage disponible : ${availableStorageMb} Mo\n" +
+            "Moteur IA local : ${LocalLlamaNative.status()}"
     }
 
     private fun prepareOfflineModel() {
