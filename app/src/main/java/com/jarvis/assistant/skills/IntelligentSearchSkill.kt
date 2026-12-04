@@ -31,7 +31,6 @@ object IntelligentSearchSkill {
         )
         val prefix = prefixes.firstOrNull { normalized.startsWith(it) } ?: return null
         val raw = value.trim()
-        val start = raw.indexOf(prefix, ignoreCase = true)
         val query = raw.drop(prefix.length).trim(' ', ':', ',', '.', '?')
         return query.takeIf { it.length >= 3 }?.take(180)
             ?: throw IllegalArgumentException("Précise le sujet que tu veux rechercher.")
