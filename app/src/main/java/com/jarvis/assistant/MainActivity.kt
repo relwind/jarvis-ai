@@ -50,7 +50,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var dictationButton: Button
     private lateinit var catalogButton: Button
     private lateinit var onlineAiButton: Button
+    private lateinit var geminiTestButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
+    private var geminiVerified = false
     private lateinit var catalogText: TextView
     private var model: Model? = null
     private var speechService: SpeechService? = null
@@ -98,8 +100,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { loadSkillCatalog() }
         }
         onlineAiButton = Button(this).apply {
-            text = if (geminiEngine.isAvailable) "CERVEAU EN LIGNE CONFIGURÉ" else "CONFIGURER LE CERVEAU EN LIGNE"
+            text = if (geminiEngine.isAvailable) "CLÉ GEMINI ENREGISTRÉE — CONFIGURATION" else "CONFIGURER GEMINI"
             setOnClickListener { showGeminiKeyDialog() }
+        }
+        geminiTestButton = Button(this).apply {
+            text = "TESTER LA CONNEXION GEMINI"
+            isEnabled = geminiEngine.isAvailable
+            setOnClickListener { testGeminiConnection() }
         }
         val scroll = ScrollView(this).apply { addView(transcriptText) }
         val layout = LinearLayout(this).apply {
@@ -111,6 +118,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(catalogText)
             addView(catalogButton)
             addView(onlineAiButton)
+            addView(geminiTestButton)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -413,8 +421,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (key.isNotBlank()) {
                     runCatching { GeminiKeyStore.save(this, key) }
                         .onSuccess {
-                            onlineAiButton.text = "CERVEAU EN LIGNE CONFIGURÉ"
-                            statusText.text = "Gemini est configuré. Les demandes vocales terminées pourront lui être envoyées."
+                            geminiVerified = false
+                            onlineAiButton.text = "CLÉ GEMINI ENREGISTRÉE — À TESTER"
+                            geminiTestButton.isEnabled = true
+                            geminiTestButton.text = "TESTER LA CONNEXION GEMINI"
+                            statusText.text = "Clé enregistrée. Lance le test pour vérifier que Google accepte la clé et que le modèle répond."
                         }
                         .onFailure {
                             statusText.text = "Impossible de protéger la clé : " + (it.message ?: "erreur")
@@ -423,11 +434,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             .setNeutralButton("Effacer la clé") { _, _ ->
                 GeminiKeyStore.clear(this)
-                onlineAiButton.text = "CONFIGURER LE CERVEAU EN LIGNE"
+                geminiVerified = false
+                onlineAiButton.text = "CONFIGURER GEMINI"
+                geminiTestButton.isEnabled = false
+                geminiTestButton.text = "TESTER LA CONNEXION GEMINI"
                 statusText.text = "Clé Gemini effacée."
             }
             .setNegativeButton("Annuler", null)
             .show()
+    }
+
+    /**
+     * Effectue une vraie requête au service Gemini.
+     * La présence d'une clé ne suffit pas pour afficher un état connecté.
+     */
+    private fun testGeminiConnection() {
+        if (!geminiEngine.isAvailable) {
+            geminiVerified = false
+            statusText.text = "Aucune clé Gemini enregistrée. Configure d'abord la clé."
+            return
+        }
+        geminiTestButton.isEnabled = false
+        geminiTestButton.text = "TEST DE GEMINI EN COURS…"
+        geminiVerified = false
+        onlineAiButton.text = "GEMINI NON ENCORE VÉRIFIÉ"
+        statusText.text = "J'envoie une demande de test à Google Gemini…"
+
+        geminiEngine.generate("Réponds exactement avec ce texte, sans rien ajouter : JARVIS_OK") { result ->
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                geminiTestButton.isEnabled = true
+                geminiTestButton.text = "RETESTER GEMINI"
+                result.onSuccess { answer ->
+                    if (answer.contains("JARVIS_OK", ignoreCase = true)) {
+                        geminiVerified = true
+                        onlineAiButton.text = "GEMINI CONNECTÉ ET VÉRIFIÉ"
+                        statusText.text = "Connexion réussie : Google Gemini a reçu la demande et a répondu. Tu peux maintenant lui parler."
+                        textToSpeech?.speak(
+                            "La connexion avec Gemini fonctionne.",
+                            TextToSpeech.QUEUE_FLUSH, null, "gemini-test-success"
+                        )
+                    } else {
+                        geminiVerified = false
+                        onlineAiButton.text = "RÉPONSE GEMINI À VÉRIFIER"
+                        statusText.text = "Gemini a répondu, mais le test de validation n'a pas reçu le code attendu. Réponse : $answer"
+                    }
+                }.onFailure { error ->
+                    geminiVerified = false
+                    onlineAiButton.text = "GEMINI NON CONNECTÉ"
+                    statusText.text = "Échec du test Gemini : " + (error.message ?: "erreur inconnue") +
+                        ". Vérifie la clé, Internet et l'accès au modèle."
+                }
+            }
+        }
     }
 
     private fun askGemini(prompt: String) {
