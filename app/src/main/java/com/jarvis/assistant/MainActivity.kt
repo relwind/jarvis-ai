@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.ActivityManager
 import android.graphics.Color
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -461,6 +462,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         conversationMode = true
         wakeButton.text = "FERMER LA CONVERSATION"
         statusText.text = "Conversation active. Parle naturellement, je t'écoute."
+        val serviceIntent = Intent(this, VoiceSessionService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
         startDictation()
     }
 
@@ -1097,15 +1100,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onPause() {
-        if (wakeEnabled) {
-            wakeEnabled = false
-            wakeAwaitingCommand = false
-            conversationMode = false
-            cancelTurnSilenceTimer()
-            audioStopExecutor.execute { wakeDetector?.stop() }
-            if (::wakeButton.isInitialized) wakeButton.text = "COMMENCER À PARLER"
-            if (::statusText.isInitialized) statusText.text = "Veille arrêtée car JARVIS passe en arrière-plan. L'écoute permanente viendra avec le service dédié."
-        }
+        // Ne pas arrêter la session lorsque l'utilisateur change d'application.
         super.onPause()
     }
 
