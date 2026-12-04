@@ -19,7 +19,9 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Full-duplex Gemini Live audio transport.
@@ -59,7 +61,8 @@ class GeminiLiveVoiceSession(
 
     private val active = AtomicBoolean(false)
     private val microphoneRunning = AtomicBoolean(false)
-    private val playbackLock = Any()
+    private val playbackExecutor = Executors.newSingleThreadExecutor()
+    private val playbackGeneration = AtomicInteger(0)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var player: AudioTrack? = null
@@ -203,13 +206,13 @@ class GeminiLiveVoiceSession(
                 ?.let(listener::onOutputTranscript)
 
             if (serverContent.optBoolean("interrupted", false)) {
-                synchronized(playbackLock) {
-                    try {
-                        player?.pause()
-                        player?.flush()
-                        if (active.get()) player?.play()
-                    } catch (_: Exception) { }
-                }
+                // Invalide immédiatement les anciens morceaux audio en attente.
+                playbackGeneration.incrementAndGet()
+                try {
+                    player?.pause()
+                    player?.flush()
+                    if (active.get()) player?.play()
+                } catch (_: Exception) { }
                 listener.onStatus("Je t'écoute, tu peux continuer.")
             }
 
@@ -293,65 +296,79 @@ class GeminiLiveVoiceSession(
 
     private fun playAudioChunk(pcm: ByteArray) {
         if (!active.get() || pcm.isEmpty()) return
-        synchronized(playbackLock) {
-            try {
-                var track = player
-                if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
-                    val minBuffer = AudioTrack.getMinBufferSize(
-                        OUTPUT_RATE,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    )
-                    if (minBuffer <= 0) throw IllegalStateException("Sortie audio indisponible.")
-                    track = AudioTrack.Builder()
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
+        val generation = playbackGeneration.get()
+        try {
+            playbackExecutor.execute {
+                if (!active.get() || generation != playbackGeneration.get()) return@execute
+                try {
+                    var track = player
+                    if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+                        val minBuffer = AudioTrack.getMinBufferSize(
+                            OUTPUT_RATE,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
                         )
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(OUTPUT_RATE)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(maxOf(minBuffer * 2, pcm.size * 4))
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .build()
-                    if (track.state != AudioTrack.STATE_INITIALIZED) {
-                        track.release()
-                        throw IllegalStateException("Impossible d'initialiser le haut-parleur.")
+                        if (minBuffer <= 0) throw IllegalStateException("Sortie audio indisponible.")
+                        track = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(OUTPUT_RATE)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(maxOf(minBuffer * 2, pcm.size * 4))
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                        if (track.state != AudioTrack.STATE_INITIALIZED) {
+                            track.release()
+                            throw IllegalStateException("Impossible d'initialiser le haut-parleur.")
+                        }
+                        player = track
                     }
-                    player = track
-                    track.play()
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+                    var offset = 0
+                    while (offset < pcm.size && active.get() &&
+                        generation == playbackGeneration.get()) {
+                        val written = track.write(
+                            pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING
+                        )
+                        if (written > 0) {
+                            offset += written
+                        } else if (written == 0) {
+                            Thread.sleep(4)
+                        } else {
+                            throw IllegalStateException("Écriture audio impossible ($written).")
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (active.get() && generation == playbackGeneration.get()) {
+                        listener.onError("Erreur de lecture audio : ${error.message ?: "inconnue"}.")
+                    }
                 }
-                var offset = 0
-                while (offset < pcm.size && active.get()) {
-                    val written = track.write(pcm, offset, pcm.size - offset)
-                    if (written <= 0) break
-                    offset += written
-                }
-            } catch (error: Exception) {
-                listener.onError("Erreur de lecture audio : ${error.message ?: "inconnue"}.")
             }
-        }
+        } catch (_: java.util.concurrent.RejectedExecutionException) { }
     }
 
     private fun stopAudioResources() {
         microphoneRunning.set(false)
+        playbackGeneration.incrementAndGet()
+        playbackExecutor.shutdownNow()
         val currentRecorder = recorder
         recorder = null
         try { currentRecorder?.stop() } catch (_: Exception) { }
         try { currentRecorder?.release() } catch (_: Exception) { }
-        synchronized(playbackLock) {
-            val currentPlayer = player
-            player = null
-            try { currentPlayer?.pause() } catch (_: Exception) { }
-            try { currentPlayer?.flush() } catch (_: Exception) { }
-            try { currentPlayer?.release() } catch (_: Exception) { }
-        }
+        val currentPlayer = player
+        player = null
+        try { currentPlayer?.pause() } catch (_: Exception) { }
+        try { currentPlayer?.flush() } catch (_: Exception) { }
+        try { currentPlayer?.release() } catch (_: Exception) { }
         setupComplete = false
     }
 }
