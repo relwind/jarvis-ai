@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import org.json.JSONObject
 import java.text.Normalizer
@@ -42,9 +43,13 @@ class VoiceSessionService : Service() {
     private val tokenExecutor = Executors.newSingleThreadExecutor()
     private val starting = AtomicBoolean(false)
     @Volatile private var liveSession: GeminiLiveVoiceSession? = null
+    @Volatile private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:VoiceSession")
+            .apply { setReferenceCounted(false) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID, "Écoute de JARVIS", NotificationManager.IMPORTANCE_LOW
@@ -64,6 +69,7 @@ class VoiceSessionService : Service() {
 
         startForeground(NOTIFICATION_ID, buildNotification())
         isRunning = true
+        try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) { }
         if (starting.compareAndSet(false, true) && liveSession == null) {
             emit(EVENT_STATUS, "Connexion sécurisée à JARVIS Live…")
             tokenExecutor.execute {
@@ -182,6 +188,8 @@ class VoiceSessionService : Service() {
         try { liveSession?.stop() } catch (_: Exception) { }
         liveSession = null
         tokenExecutor.shutdownNow()
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
+        wakeLock = null
         super.onDestroy()
     }
 
