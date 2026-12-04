@@ -26,6 +26,7 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
@@ -584,16 +585,83 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun installAsrModels() {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            setBackgroundColor(Color.rgb(14, 24, 43))
+        }
+        val title = TextView(this).apply {
+            text = "Préparation des moteurs vocaux"
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        val detail = TextView(this).apply {
+            text = "Connexion aux serveurs de modèles…"
+            textSize = 12f
+            setTextColor(Color.rgb(157, 180, 205))
+        }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(82, 205, 255))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(38, 65, 94))
+        }
+        val stats = TextView(this).apply {
+            text = "En attente du téléchargement…"
+            textSize = 13f
+            setTextColor(Color.rgb(226, 237, 248))
+        }
+        panel.addView(title)
+        panel.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        panel.addView(progress, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(16) })
+        panel.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Installation Sherpa + Whisper")
+            .setView(panel)
+            .setCancelable(false)
+            .setNegativeButton("Fermer en arrière-plan", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { dialog.dismiss() }
+        }
+        dialog.show()
+
         asrModelsButton.isEnabled = false
-        asrModelsButton.text = "INSTALLATION DES MOTEURS VOCAUX…"
-        statusText.text = "Préparation du téléchargement des modèles français. Garde JARVIS ouvert."
+        asrModelsButton.text = "TÉLÉCHARGEMENT EN COURS…"
+        statusText.text = "Téléchargement des moteurs vocaux. Tu peux suivre chaque fichier."
         localAiWorker.execute {
             val result = runCatching {
-                AsrModelInstaller.install(this@MainActivity) { message ->
-                    runOnUiThread {
-                        if (!destroyed) statusText.text = message
+                AsrModelInstaller.install(
+                    this@MainActivity,
+                    onProgress = { update ->
+                        runOnUiThread {
+                            if (destroyed || !dialog.isShowing) return@runOnUiThread
+                            title.text = "Fichier ${update.fileIndex}/${update.fileCount}"
+                            detail.text = update.fileName
+                            progress.isIndeterminate = update.totalBytes <= 0L
+                            if (update.totalBytes > 0L) progress.progress = update.percent
+                            val downloadedMb = update.downloadedBytes / (1024.0 * 1024.0)
+                            val totalMb = if (update.totalBytes > 0L) " / ${"%.1f".format(Locale.US, update.totalBytes / (1024.0 * 1024.0))} Mo" else ""
+                            val speedMb = update.bytesPerSecond / (1024.0 * 1024.0)
+                            val eta = if (update.remainingSeconds >= 0L) {
+                                val seconds = update.remainingSeconds
+                                " • reste ${seconds / 60} min ${seconds % 60} s"
+                            } else ""
+                            stats.text = "${update.percent}% • ${"%.1f".format(Locale.US, downloadedMb)} Mo$totalMb\n${"%.2f".format(Locale.US, speedMb)} Mo/s$eta"
+                        }
+                    },
+                    onStatus = { message ->
+                        runOnUiThread {
+                            if (!destroyed && dialog.isShowing) {
+                                title.text = "Installation"
+                                detail.text = message
+                            }
+                        }
                     }
-                }
+                )
             }
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
@@ -602,6 +670,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     "SHERPA + WHISPER INSTALLÉS — VÉRIFIER"
                 } else {
                     "RÉESSAYER L'INSTALLATION DES MOTEURS"
+                }
+                if (result.isSuccess) {
+                    progress.isIndeterminate = false
+                    progress.progress = 100
+                    title.text = "Installation terminée"
+                    detail.text = "Sherpa-ONNX et Whisper.cpp sont téléchargés et vérifiés."
+                    stats.text = "100% • Les deux modèles sont prêts à être testés."
+                } else {
+                    title.text = "Installation interrompue"
+                    detail.text = result.exceptionOrNull()?.message ?: "Erreur inconnue"
+                    stats.text = "Tu peux réessayer. Les fichiers incomplets seront retéléchargés."
                 }
                 statusText.text = if (result.isSuccess) {
                     "Les deux modèles sont installés. La prochaine conversation locale utilisera Sherpa et Whisper ensemble."
