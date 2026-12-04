@@ -1142,9 +1142,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "JARVIS réfléchit sur le téléphone… Skills disponibles : " + activeSkills
             localAiWorker.execute {
                 val result = runCatching {
-                    val localPrompt = "Tu es JARVIS, un assistant personnel utile. Réponds en français simple, clairement et avec des étapes. " +
-                        "Pour un exercice, explique le raisonnement sans inventer les données manquantes. " +
-                        "Compétences pertinentes : " + activeSkills + ".\nUtilisateur : " + prompt + "\nJARVIS :"
+                    val localPrompt = if (activeSkills.isBlank()) prompt else
+                        "Compétences pertinentes disponibles : " + activeSkills + ".\nDemande : " + prompt
                     LocalLlamaNative.generate(localPrompt, 220)
                 }
                 runOnUiThread {
