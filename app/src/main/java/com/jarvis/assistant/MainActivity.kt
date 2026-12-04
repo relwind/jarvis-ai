@@ -317,14 +317,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onResult(hypothesis: String?) {
                     val text = extractText(hypothesis, "text")
                     if (text.isBlank()) return
-                    if (isFinishCommand(text)) {
-                        finishPhraseDetected = true
-                        runOnUiThread {
-                            if (!destroyed) stopDictation(byVoice = true)
-                        }
-                    } else {
-                        runOnUiThread {
-                            if (!destroyed) appendTranscript(text)
+                    // Toujours conserver le segment reconnu : il peut contenir
+                    // la demande ET la commande de fin dans le même résultat Vosk.
+                    runOnUiThread {
+                        if (destroyed) return@runOnUiThread
+                        appendTranscript(text)
+                        if (isFinishCommand(text)) {
+                            finishPhraseDetected = true
+                            stopDictation(byVoice = true)
                         }
                     }
                 }
@@ -338,21 +338,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
-                        statusText.text = if (finishPhraseDetected) {
-                            "Dictée terminée sur ta commande vocale."
+                        val prompt = transcript.toString().trim()
+                        statusText.text = if (prompt.isNotBlank()) {
+                            "Dictée terminée. Envoi de ta demande à Gemini…"
                         } else {
-                            "Dictée arrêtée."
+                            "Aucune parole exploitable n'a été reconnue."
                         }
-                        if (finishPhraseDetected) {
-                            val prompt = transcript.toString().trim()
-                            if (prompt.isNotBlank()) {
-                                askGemini(prompt)
-                            } else {
-                                textToSpeech?.speak(
-                                    "Je n'ai pas reçu de demande complète.",
-                                    TextToSpeech.QUEUE_FLUSH, null, "empty-request"
-                                )
-                            }
+                        // Le bouton ARRÊTER LA DICTÉE doit lui aussi envoyer la demande.
+                        // Avant cette correction, seul l'arrêt par commande vocale le faisait.
+                        if (prompt.isNotBlank()) {
+                            askGemini(prompt)
+                        } else {
+                            textToSpeech?.speak(
+                                "Je n'ai pas reçu de demande. Tu peux recommencer.",
+                                TextToSpeech.QUEUE_FLUSH, null, "empty-request"
+                            )
                         }
                     }
                 }
