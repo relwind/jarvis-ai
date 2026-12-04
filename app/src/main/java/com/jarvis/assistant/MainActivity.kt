@@ -996,7 +996,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 if (pendingWakeStart) {
                     pendingWakeStart = false
-                    startWakeDetection()
+                    wakeEnabled = true
+                    wakeAwaitingCommand = true
+                    conversationMode = true
+                    wakeButton.text = "FERMER LA CONVERSATION"
+                    statusText.text = "Conversation active. Parle naturellement, je t'écoute."
+                    startDictation()
                 } else {
                     startDictation()
                 }
