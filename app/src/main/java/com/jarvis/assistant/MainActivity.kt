@@ -366,7 +366,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         // Avant cette correction, seul l'arrêt par commande vocale le faisait.
                         if (prompt.isNotBlank()) {
                             val isHomework = JarvisSkillRegistry.selectFor(prompt)
-                                .any { it.id == "homework_solver" }
+                                .any { it.id == "homework_solver" || it.id == "homework_dictation" }
                             if (isHomework) {
                                 prepareHomeworkDictation(prompt)
                             } else {
