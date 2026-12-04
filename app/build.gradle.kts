@@ -8,6 +8,14 @@ android {
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
+    // Sherpa-ONNX and the wake-word runtime both package ONNX Runtime.
+    // Keep one shared JNI library in the APK to avoid duplicate .so merge failures.
+    packaging {
+        jniLibs {
+            pickFirsts += "lib/arm64-v8a/libonnxruntime.so"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
