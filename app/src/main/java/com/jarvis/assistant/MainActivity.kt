@@ -1026,7 +1026,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                 }.onFailure { error ->
                     statusText.text = "Gemini indisponible : " + (error.message ?: "erreur réseau") +
-                        ". Le cerveau local sera ajouté comme secours."
+                        ". Le cerveau local est encore en préparation et ne peut pas répondre hors ligne pour le moment."
                     if (!speakText("Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.", "gemini-error") && conversationMode) startDictation()
                 }
             }
