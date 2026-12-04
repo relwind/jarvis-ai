@@ -22,6 +22,8 @@ import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
@@ -106,6 +108,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 try { textToSpeech?.stop() } catch (_: Exception) { }
                 wakeButton.isEnabled = true
                 wakeButton.text = if (wakeModeEnabled) "RÉACTIVATION…" else "ACTIVER LA VEILLE VOCALE"
+                refreshComposerAction()
                 setOrbState("idle")
                 statusText.text = "Conversation terminée."
                 // Le service reprend lui-même l'écoute locale après « Jarvis, dors ».
@@ -145,6 +148,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     VoiceSessionService.EVENT_TURN -> setOrbState("listening")
                     VoiceSessionService.EVENT_ERROR -> {
                         statusText.text = message
+                        refreshComposerAction()
                         setOrbState("idle")
                         wakeButton.isEnabled = true
                         wakeButton.text = "RÉESSAYER JARVIS"
@@ -154,6 +158,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
     private var pendingWakeStart = false
+    private var pendingDirectVoiceStart = false
     private var voiceRestartAttempts = 0
     private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -310,22 +315,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(16), dp(13), dp(16), dp(13))
         }
         sendMessageButton = Button(this).apply {
-            text = "➤"
+            text = "🎙"
             textSize = 22f
             setTextColor(Color.WHITE)
             isAllCaps = false
             background = rounded(Color.rgb(19, 112, 190), Color.rgb(82, 205, 255), 22)
             minWidth = dp(54)
             minHeight = dp(54)
+            contentDescription = "Activer le mode vocal"
             setOnClickListener {
                 val message = messageInput.text.toString().trim()
                 if (message.isNotBlank()) {
                     transcriptText.append("\n\nTOI : $message")
                     messageInput.setText("")
                     askGemini(message)
+                } else {
+                    onComposerVoicePressed()
                 }
             }
         }
+        messageInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                refreshComposerAction()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
 
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -450,8 +465,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
             addGap(this, 12)
-            addView(voicePanel)
-            addGap(this, 10)
             addView(composer)
         }
         val page = LinearLayout(this).apply {
@@ -901,6 +914,62 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 wakeButton.alpha = 1f - (0.06f * phase)
             }
             start()
+        }
+    }
+
+    private fun refreshComposerAction() {
+        if (!::sendMessageButton.isInitialized || !::messageInput.isInitialized) return
+        val active = VoiceSessionService.isRunning || conversationMode
+        val hasText = messageInput.text.toString().isNotBlank()
+        sendMessageButton.text = when {
+            active -> "■"
+            hasText -> "↑"
+            else -> "🎙"
+        }
+        sendMessageButton.contentDescription = when {
+            active -> "Arrêter le mode vocal"
+            hasText -> "Envoyer le message"
+            else -> "Activer le mode vocal"
+        }
+    }
+
+    /** Démarre immédiatement la conversation vocale, sans attendre le mot de réveil. */
+    private fun onComposerVoicePressed() {
+        if (VoiceSessionService.isServiceActive) {
+            wakeModeEnabled = false
+            startService(Intent(this, VoiceSessionService::class.java).setAction(VoiceSessionService.ACTION_STOP))
+            statusText.text = "Fermeture du mode vocal…"
+            refreshComposerAction()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingDirectVoiceStart = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
+            return
+        }
+        startDirectVoiceSession()
+    }
+
+    private fun startDirectVoiceSession() {
+        if (destroyed || VoiceSessionService.isServiceActive) return
+        wakeEnabled = true
+        wakeAwaitingCommand = false
+        conversationMode = true
+        wakeModeEnabled = false
+        setOrbState("thinking")
+        statusText.text = "JARVIS prépare le mode vocal… Parle naturellement."
+        refreshComposerAction()
+        val serviceIntent = Intent(this, VoiceSessionService::class.java)
+            .setAction(VoiceSessionService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+        } catch (error: Exception) {
+            wakeEnabled = false
+            conversationMode = false
+            statusText.text = error.message ?: "Impossible de démarrer le mode vocal."
+            setOrbState("idle")
+            refreshComposerAction()
         }
     }
 
@@ -1572,7 +1641,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == AUDIO_PERMISSION_REQUEST) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                if (pendingWakeStart) {
+                if (pendingDirectVoiceStart) {
+                    pendingDirectVoiceStart = false
+                    startDirectVoiceSession()
+                } else if (pendingWakeStart) {
                     pendingWakeStart = false
                     if (wakeModeEnabled) startStandbyService() else startLiveConversation()
                 } else {
@@ -1687,6 +1759,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 "JARVIS est en veille locale. Dis « Jarvis, une fois »."
             }
             setOrbState(if (VoiceSessionService.isRunning) "listening" else "idle")
+            refreshComposerAction()
         } else if (wakeModeEnabled && model != null &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startStandbyService()
