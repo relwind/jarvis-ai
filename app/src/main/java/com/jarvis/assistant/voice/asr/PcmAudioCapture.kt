@@ -1,0 +1,102 @@
+package com.jarvis.assistant.voice.asr
+
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The single microphone owner for parallel ASR.
+ * Every consumer receives a copy of the same mono 16 kHz PCM16 frame.
+ */
+class PcmAudioCapture(
+    private val onFrame: (ShortArray) -> Unit,
+    private val sampleRate: Int = 16_000,
+) : Closeable {
+    private val running = AtomicBoolean(false)
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var worker: Thread? = null
+
+    @Synchronized
+    fun start() {
+        check(running.compareAndSet(false, true)) { "Microphone capture is already running." }
+        val minBytes = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (minBytes <= 0) {
+            running.set(false)
+            throw IllegalStateException("Unsupported microphone format (16 kHz mono PCM16).")
+        }
+
+        val audioRecord = AudioRecord(
+            MediaRecorder.AudioSource.MIC,
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBytes * 2, sampleRate / 2),
+        )
+        if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+            running.set(false)
+            audioRecord.release()
+            throw IllegalStateException("Android could not initialize the microphone.")
+        }
+
+        recorder = audioRecord
+        try {
+            audioRecord.startRecording()
+        } catch (error: Throwable) {
+            running.set(false)
+            recorder = null
+            audioRecord.release()
+            throw error
+        }
+
+        worker = Thread({
+            val buffer = ShortArray(1_600) // 100 ms at 16 kHz
+            try {
+                while (running.get()) {
+                    val count = audioRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                    if (count > 0 && running.get()) {
+                        onFrame(buffer.copyOf(count))
+                    } else if (count < 0 && running.get()) {
+                        throw IllegalStateException("Microphone read failed: $count")
+                    }
+                }
+            } catch (error: Throwable) {
+                if (running.get()) {
+                    running.set(false)
+                    throw error
+                }
+            }
+        }, "Jarvis-PcmCapture").apply {
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        running.set(false)
+        val activeRecorder = recorder
+        recorder = null
+        try {
+            if (activeRecorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                activeRecorder.stop()
+            }
+        } catch (_: IllegalStateException) {
+        }
+        val activeWorker = worker
+        worker = null
+        if (activeWorker != null && activeWorker !== Thread.currentThread()) {
+            try { activeWorker.join(1_000) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        activeRecorder?.release()
+    }
+
+    override fun close() = stop()
+}
