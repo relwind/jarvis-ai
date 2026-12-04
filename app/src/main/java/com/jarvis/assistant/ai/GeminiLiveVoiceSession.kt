@@ -171,6 +171,8 @@ class GeminiLiveVoiceSession(
                             )
                         )
                 )
+                .put("inputAudioTranscription", JSONObject())
+                .put("outputAudioTranscription", JSONObject())
                 .put(
                     "systemInstruction",
                     JSONObject().put(
