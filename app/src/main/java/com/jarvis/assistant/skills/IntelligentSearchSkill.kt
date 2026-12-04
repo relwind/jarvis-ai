@@ -16,7 +16,7 @@ object IntelligentSearchSkill {
     fun searchIfRequested(userText: String): String? {
         val query = extractQuery(userText) ?: return null
         return runCatching { search(query) }.getOrElse { error ->
-            "RECHERCHE IMPOSSIBLE : \${error.message ?: "erreur réseau inconnue"}. " +
+            "RECHERCHE IMPOSSIBLE : ${error.message ?: "erreur réseau inconnue"}. " +
                 "Aucune source Web n'a pu être vérifiée. Ne présente pas une réponse issue de ta mémoire comme une recherche."
         }
     }
@@ -26,14 +26,15 @@ object IntelligentSearchSkill {
         val markers = listOf(
             "recherche sur internet", "cherche sur internet", "recherche sur le web",
             "cherche sur le web", "fais une recherche", "faire une recherche",
-            "recherche web", "sur le web", "actualites", "les actualites",
+            "recherche web", "sur le web", "recherche", "cherche", "actualites", "les actualites",
             "informations recentes", "information recente", "derniere nouvelle",
             "dernieres nouvelles", "source officielle"
         )
         val marker = markers.firstOrNull { normalized.contains(it) } ?: return null
         val markerIndex = normalized.indexOf(marker)
-        val raw = value.trim()
-        val query = raw.drop(markerIndex + marker.length).trim(' ', ':', ',', '.', '?')
+        val query = normalized.substring(markerIndex + marker.length)
+            .trim(' ', ':', ',', '.', '?', '!')
+            .replace(Regex("\\s+"), " ")
         return query.takeIf { it.length >= 3 }?.take(180)
             ?: throw IllegalArgumentException("Précise le sujet que tu veux rechercher.")
     }
