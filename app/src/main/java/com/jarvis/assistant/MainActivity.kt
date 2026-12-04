@@ -80,6 +80,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speechService: SpeechService? = null
     private var activeRecognizer: Recognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    @Volatile private var wakeModeEnabled = false
     @Volatile private var wakeEnabled = false
     @Volatile private var wakeAwaitingCommand = false
     @Volatile private var conversationMode = false
