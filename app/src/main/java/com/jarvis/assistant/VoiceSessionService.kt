@@ -195,6 +195,9 @@ class VoiceSessionService : Service() {
             .replace("\\s+".toRegex(), " ")
             .trim()
         return normalized.contains("jarvis dors") ||
+            normalized.contains("jarvis dort") ||
+            normalized.contains("dors jarvis") ||
+            normalized.contains("dort jarvis") ||
             normalized.contains("fin de conversation") ||
             normalized == "arrete jarvis" ||
             normalized == "stop jarvis"
