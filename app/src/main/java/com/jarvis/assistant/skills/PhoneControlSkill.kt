@@ -19,8 +19,12 @@ object PhoneControlSkill {
     private val settingsActions = mapOf(
         "parametres" to Settings.ACTION_SETTINGS,
         "reglages" to Settings.ACTION_SETTINGS,
+        "parametres wifi" to Settings.ACTION_WIFI_SETTINGS,
+        "reglages wifi" to Settings.ACTION_WIFI_SETTINGS,
         "wifi" to Settings.ACTION_WIFI_SETTINGS,
         "wi fi" to Settings.ACTION_WIFI_SETTINGS,
+        "parametres bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
+        "reglages bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
         "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
         "applications" to Settings.ACTION_APPLICATION_SETTINGS,
         "applications installees" to Settings.ACTION_APPLICATION_SETTINGS,
