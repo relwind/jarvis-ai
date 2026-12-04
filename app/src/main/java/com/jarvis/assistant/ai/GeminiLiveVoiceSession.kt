@@ -42,7 +42,8 @@ class GeminiLiveVoiceSession(
 ) {
     interface Listener {
         fun onStatus(message: String)
-        fun onInputTranscript(text: String)
+        fun onInputTranscript(text: String, finished: Boolean)
+        fun onInterimInputTranscript(text: String)
         fun onOutputTranscript(text: String)
         fun onTurnComplete()
         fun onError(message: String)
@@ -219,7 +220,7 @@ class GeminiLiveVoiceSession(
                                     "prebuiltVoiceConfig",
                                     JSONObject().put("voiceName", "Aoede")
                                 )
-                            )
+                            ).put("languageCode", "fr-FR")
                         )
                 )
                 .put(
@@ -268,10 +269,16 @@ class GeminiLiveVoiceSession(
                 return
             }
             val serverContent = root.optJSONObject("serverContent") ?: return
-            serverContent.optJSONObject("inputTranscription")
+            serverContent.optJSONObject("interimInputTranscription")
                 ?.optString("text")
                 ?.takeIf { it.isNotBlank() }
-                ?.let(listener::onInputTranscript)
+                ?.let(listener::onInterimInputTranscript)
+            serverContent.optJSONObject("inputTranscription")?.let { transcription ->
+                val text = transcription.optString("text")
+                if (text.isNotBlank()) {
+                    listener.onInputTranscript(text, transcription.optBoolean("finished", true))
+                }
+            }
             serverContent.optJSONObject("outputTranscription")
                 ?.optString("text")
                 ?.takeIf { it.isNotBlank() }
