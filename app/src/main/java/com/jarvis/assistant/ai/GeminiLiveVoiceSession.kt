@@ -45,7 +45,7 @@ class GeminiLiveVoiceSession(
 
     companion object {
         private const val LIVE_ENDPOINT =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained"
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
         private const val INPUT_RATE = 16000
         private const val OUTPUT_RATE = 24000
         private const val AUDIO_CHUNK_BYTES = 3200 // 100 ms at 16 kHz, mono, PCM16
@@ -158,7 +158,7 @@ class GeminiLiveVoiceSession(
                 .put(
                     "generationConfig",
                     JSONObject()
-                        .put("responseModalities", org.json.JSONArray().put("AUDIO"))
+                        .put("responseModalities", org.json.JSONArray().put("AUDIO"))\n                        .put("sessionResumption", JSONObject())
                         .put("temperature", 0.7)
                         .put(
                             "speechConfig",
