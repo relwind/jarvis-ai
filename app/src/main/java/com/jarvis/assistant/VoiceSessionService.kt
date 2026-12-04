@@ -371,6 +371,7 @@ class VoiceSessionService : Service() {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             if (audioManager.isBluetoothScoAvailableOffCall) {
                 audioManager.startBluetoothSco()
+                audioManager.isBluetoothScoOn = true
                 bluetoothScoRequested = true
                 val deadline = System.currentTimeMillis() + 2500L
                 while (!audioManager.isBluetoothScoOn &&
@@ -380,7 +381,6 @@ class VoiceSessionService : Service() {
                         break
                     }
                 }
-                audioManager.isBluetoothScoOn = audioManager.isBluetoothScoOn
                 emit(EVENT_STATUS, if (audioManager.isBluetoothScoOn)
                     "Écouteurs Bluetooth connectés : micro et son dirigés vers les écouteurs."
                 else "Écouteurs détectés : activation du micro Bluetooth en cours.")
