@@ -97,7 +97,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 cancelTurnSilenceTimer()
                 try { textToSpeech?.stop() } catch (_: Exception) { }
                 val current = speechService
-                if (current != null) stopDictation(byVoice = false)
+                if (current != null) {
+                    discardCurrentTurn = true
+                    stopDictation(byVoice = false)
+                }
                 wakeButton.text = "COMMENCER À PARLER"
                 setOrbState("idle")
                 statusText.text = "Session arrêtée depuis la notification."
@@ -106,6 +109,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
     private var pendingWakeStart = false
     private var voiceRestartAttempts = 0
+    private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -554,8 +558,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             wakeButton.text = "COMMENCER À PARLER"
             setOrbState("idle")
             statusText.text = "Conversation fermée. Le microphone est arrêté."
+            try { textToSpeech?.stop() } catch (_: Exception) { }
             val current = speechService
-            if (current != null) stopDictation(byVoice = false)
+            if (current != null) {
+                discardCurrentTurn = true
+                stopDictation(byVoice = false)
+            }
             audioStopExecutor.execute { try { wakeDetector?.stop() } catch (_: Exception) { } }
             return
         }
@@ -746,6 +754,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val finalText = extractText(hypothesis, "text")
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
+                        if (discardCurrentTurn) {
+                            discardCurrentTurn = false
+                            releaseSpeechResources(service)
+                            cancelTurnSilenceTimer()
+                            stopRequested = false
+                            transcript.setLength(0)
+                            transcriptText.text = ""
+                            dictationButton.text = "RECOMMENCER LA DICTÉE"
+                            dictationButton.isEnabled = true
+                            return@runOnUiThread
+                        }
                         if (finalText.isNotBlank() && !isFinishCommand(finalText)) appendTranscript(finalText)
                         releaseSpeechResources(service)
                         cancelTurnSilenceTimer()
@@ -1059,7 +1078,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         turnSilenceRunnable = task
-        conversationHandler.postDelayed(task, 1400L)
+        conversationHandler.postDelayed(task, 2400L)
     }
 
     private fun cancelTurnSilenceTimer() {
@@ -1120,6 +1139,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     releaseSpeechResources(service)
+                    if (discardCurrentTurn) {
+                        discardCurrentTurn = false
+                        transcript.setLength(0)
+                        transcriptText.text = ""
+                    }
                     stopRequested = false
                     dictationButton.isEnabled = true
                     dictationButton.text = "RECOMMENCER LA DICTÉE"
