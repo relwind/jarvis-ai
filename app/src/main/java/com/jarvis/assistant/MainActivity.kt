@@ -293,10 +293,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun isFinishCommand(value: String): Boolean {
         val normalized = normalize(value)
+        // Vosk peut inclure les derniers mots dictés dans le même segment
+        // que la commande de fin. On vérifie donc la fin du segment, pas
+        // uniquement une égalité exacte.
         return normalized == "jarvis j ai termine" ||
             normalized == "jarvis j'ai termine" ||
             normalized == "j ai termine" ||
-            normalized == "j'ai termine"
+            normalized == "j'ai termine" ||
+            normalized.endsWith(" jarvis j ai termine") ||
+            normalized.endsWith(" jarvis j'ai termine") ||
+            normalized.endsWith(" j ai termine") ||
+            normalized.endsWith(" j'ai termine")
     }
 
     private fun appendTranscript(value: String) {
