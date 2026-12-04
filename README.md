@@ -14,7 +14,12 @@ Assistant personnel Android, avec interface vocale et visuelle, contrôle explic
 
 ## État actuel
 
-Cette première base est un squelette Android minimal. Elle ne contient pas encore de modèle IA, de reconnaissance vocale ni de contrôle du téléphone.
+- Application Android native en Kotlin.
+- Reconnaissance vocale française hors ligne avec Vosk (modèle téléchargé une seule fois au premier lancement).
+- Dictée continue : les pauses de silence terminent un segment de reconnaissance, mais ne terminent pas la session.
+- Fin de dictée par le bouton ou la commande vocale « JARVIS, j'ai terminé ».
+- Le moteur conversationnel IA et le contrôle du téléphone ne sont pas encore intégrés.
+- La dictée continue actuelle fonctionne tant que l'écran de l'application reste actif ; l'écoute en arrière-plan et le mot d'activation permanent seront traités séparément.
 
 ## Environnement visé
 
