@@ -44,6 +44,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var transcriptText: TextView
     private lateinit var deviceInfoText: TextView
     private lateinit var dictationButton: Button
+    private lateinit var catalogButton: Button
+    private lateinit var catalogText: TextView
     private var model: Model? = null
     private var speechService: SpeechService? = null
     private var textToSpeech: TextToSpeech? = null
@@ -75,6 +77,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             isEnabled = false
             setOnClickListener { onDictationButtonPressed() }
         }
+        catalogText = TextView(this).apply {
+            text = "Catalogue des compétences : pas encore synchronisé."
+            textSize = 13f
+            setPadding(8, 8, 8, 4)
+        }
+        catalogButton = Button(this).apply {
+            text = "SYNCHRONISER LES SKILLS"
+            setOnClickListener { loadSkillCatalog() }
+        }
         val scroll = ScrollView(this).apply { addView(transcriptText) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -82,6 +93,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(24, 24, 24, 24)
             addView(statusText)
             addView(deviceInfoText)
+            addView(catalogText)
+            addView(catalogButton)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -115,6 +128,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             "Mémoire autorisée par Android pour l'application : ${activityManager.memoryClass} Mo\n" +
             "Stockage disponible : ${availableStorageMb} Mo\n" +
             "Moteur IA local : ${LocalLlamaNative.status()}"
+    }
+
+    /**
+     * Charge uniquement les métadonnées des compétences publiées.
+     * Aucune compétence téléchargée n'est exécutée ou installée ici.
+     */
+    private fun loadSkillCatalog() {
+        catalogButton.isEnabled = false
+        catalogButton.text = "SYNCHRONISATION…"
+        catalogText.text = "Connexion au catalogue Supabase…"
+        worker.execute {
+            try {
+                val skills = SupabaseSkillCatalog.fetchPublishedSkills()
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    catalogButton.isEnabled = true
+                    catalogButton.text = "ACTUALISER LES SKILLS"
+                    catalogText.text = if (skills.isEmpty()) {
+                        "Connexion réussie. Aucune compétence n'est publiée pour le moment."
+                    } else {
+                        val preview = skills.take(8).joinToString("\\n") {
+                            "• ${it.name} — ${it.version} (${it.category})"
+                        }
+                        "Catalogue synchronisé : ${skills.size} compétence(s).\\n$preview"
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    catalogButton.isEnabled = true
+                    catalogButton.text = "RÉESSAYER LA SYNCHRONISATION"
+                    catalogText.text = "Catalogue indisponible : " +
+                        (error.message ?: error.javaClass.simpleName)
+                }
+            }
+        }
     }
 
     private fun prepareOfflineModel() {
