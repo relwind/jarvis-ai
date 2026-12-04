@@ -1,6 +1,7 @@
 package com.jarvis.assistant
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.ActivityManager
@@ -80,6 +81,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Volatile private var conversationMode = false
     private val conversationHandler = Handler(Looper.getMainLooper())
     private var turnSilenceRunnable: Runnable? = null
+    private var orbAnimator: ValueAnimator? = null
     private var pendingWakeStart = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
@@ -470,6 +472,45 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return modelDirectory
     }
 
+    /**
+     * Anime le bouton central selon l'état réel de la conversation.
+     * idle = repos, listening = écoute, thinking = traitement, speaking = réponse.
+     */
+    private fun setOrbState(state: String) {
+        if (!::wakeButton.isInitialized) return
+        orbAnimator?.cancel()
+        orbAnimator = null
+        wakeButton.animate().cancel()
+        wakeButton.scaleX = 1f
+        wakeButton.scaleY = 1f
+        wakeButton.alpha = 1f
+        if (state == "idle") return
+
+        val duration = when (state) {
+            "thinking" -> 1250L
+            "speaking" -> 520L
+            else -> 900L
+        }
+        val amount = when (state) {
+            "thinking" -> 0.045f
+            "speaking" -> 0.085f
+            else -> 0.065f
+        }
+        orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            this.duration = duration
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            addUpdateListener { animator ->
+                val phase = animator.animatedValue as Float
+                val scale = 1f + amount * phase
+                wakeButton.scaleX = scale
+                wakeButton.scaleY = scale
+                wakeButton.alpha = 1f - (0.06f * phase)
+            }
+            start()
+        }
+    }
+
     private fun onWakeButtonPressed() {
         // Une seule activation ouvre une vraie session de conversation.
         // Aucun mot-clé « Hey Jarvis » n'est ensuite nécessaire entre les échanges.
@@ -480,6 +521,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             cancelTurnSilenceTimer()
             stopService(Intent(this, VoiceSessionService::class.java))
             wakeButton.text = "COMMENCER À PARLER"
+            setOrbState("idle")
             statusText.text = "Conversation fermée. Le microphone est arrêté."
             val current = speechService
             if (current != null) stopDictation(byVoice = false)
@@ -499,6 +541,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         wakeAwaitingCommand = true
         conversationMode = true
         wakeButton.text = "FERMER LA CONVERSATION"
+        setOrbState("listening")
         statusText.text = "Conversation active. Parle naturellement, je t'écoute."
         val serviceIntent = Intent(this, VoiceSessionService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
@@ -530,6 +573,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     } finally {
                         runOnUiThread {
                             if (destroyed || !wakeEnabled) return@runOnUiThread
+                    if (conversationMode && speechService == null) setOrbState("listening")
                             vibrateForWake()
                             if (!speakText("Oui, je t'écoute.", "wake-ack")) {
                                 startDictation()
@@ -609,6 +653,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val service = SpeechService(recognizer, SAMPLE_RATE)
             speechService = service
             dictationButton.text = "ARRÊTER LA DICTÉE"
+            setOrbState("listening")
             statusText.text = "J'écoute en continu. Tu peux faire de longues pauses."
             service.startListening(object : RecognitionListener {
                 override fun onPartialResult(hypothesis: String?) {
@@ -635,6 +680,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             wakeAwaitingCommand = false
                             cancelTurnSilenceTimer()
                             stopService(Intent(this@MainActivity, VoiceSessionService::class.java))
+                                            setOrbState("idle")
                             statusText.text = "Conversation terminée."
                             stopDictation(byVoice = true)
                         } else if (conversationMode) {
@@ -911,6 +957,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
+        setOrbState("thinking")
         statusText.text = "JARVIS réfléchit… Skills activés : $activeSkills"
         geminiEngine.generate(prompt) { result ->
             runOnUiThread {
@@ -1062,7 +1109,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val engine = textToSpeech ?: return
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) { }
+            override fun onStart(utteranceId: String?) {
+                runOnUiThread { if (!destroyed) setOrbState("speaking") }
+            }
             override fun onDone(utteranceId: String?) {
                 runOnUiThread {
                     if (destroyed || !wakeEnabled) return@runOnUiThread
