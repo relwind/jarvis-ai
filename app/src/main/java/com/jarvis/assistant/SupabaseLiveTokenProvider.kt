@@ -61,9 +61,20 @@ object SupabaseLiveTokenProvider {
                 BufferedReader(InputStreamReader(input, Charsets.UTF_8)).readText()
             }.orEmpty()
             if (status !in 200..299) {
-                val detail = runCatching { JSONObject(response).optString("msg").ifBlank {
-                    JSONObject(response).optString("message")
-                } }.getOrDefault("")
+                val errorJson = runCatching { JSONObject(response) }.getOrNull()
+                val detail = errorJson?.optString("msg").orEmpty()
+                    .ifBlank { errorJson?.optString("message").orEmpty() }
+                    .ifBlank { errorJson?.optString("error_description").orEmpty() }
+                val anonymousDisabled = status == 422 &&
+                    (detail.contains("anonymous", ignoreCase = true) ||
+                        response.contains("anonymous_provider_disabled", ignoreCase = true))
+                if (anonymousDisabled) {
+                    throw IllegalStateException(
+                        "Supabase refuse la connexion : les comptes anonymes sont désactivés. " +
+                            "Dans Supabase > Authentication > Sign In / Providers, active « Allow anonymous sign-ins », " +
+                            "puis relance JARVIS."
+                    )
+                }
                 throw IllegalStateException(
                     "Supabase HTTP $status" + if (detail.isNotBlank()) " : $detail" else "."
                 )
