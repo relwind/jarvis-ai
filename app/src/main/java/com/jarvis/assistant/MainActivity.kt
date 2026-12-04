@@ -258,7 +258,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { if (remoteSkills.isEmpty()) loadSkillCatalog() else showSkillManager() }
         }
         onlineAiButton = Button(this).apply {
-            text = if (geminiEngine.isAvailable) "Configurer le cerveau Gemini" else "Connecter Gemini"
+            text = if (geminiEngine.isAvailable) "GEMINI CONFIGURÉ — CLÉ MÉMORISÉE" else "Configurer Gemini une seule fois"
             actionButton(this)
             setOnClickListener { showGeminiKeyDialog() }
         }
@@ -966,7 +966,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 16, 48, 0)
             addView(TextView(this@MainActivity).apply {
-                text = "Crée une clé dans Google AI Studio, puis colle-la ici. Elle sera chiffrée sur ce téléphone."
+                text = if (geminiEngine.isAvailable) "Une clé Gemini est déjà enregistrée de façon chiffrée sur ce téléphone. Tu n'as pas besoin de la saisir à nouveau. Tu peux la remplacer seulement si nécessaire." else "Colle ta clé Gemini une seule fois. JARVIS la conservera de façon chiffrée sur ce téléphone."
                 textSize = 14f
             })
             addView(field)
@@ -980,7 +980,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runCatching { GeminiKeyStore.save(this, key) }
                         .onSuccess {
                             geminiVerified = false
-                            onlineAiButton.text = "CLÉ GEMINI ENREGISTRÉE — À TESTER"
+                            onlineAiButton.text = "GEMINI CONFIGURÉ — CLÉ MÉMORISÉE"
                             geminiTestButton.isEnabled = true
                             geminiTestButton.text = "TESTER LA CONNEXION GEMINI"
                             statusText.text = "Clé enregistrée. Lance le test pour vérifier que Google accepte la clé et que le modèle répond."
@@ -993,7 +993,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setNeutralButton("Effacer la clé") { _, _ ->
                 GeminiKeyStore.clear(this)
                 geminiVerified = false
-                onlineAiButton.text = "CONFIGURER GEMINI"
+                onlineAiButton.text = "CONFIGURER GEMINI UNE SEULE FOIS"
                 geminiTestButton.isEnabled = false
                 geminiTestButton.text = "TESTER LA CONNEXION GEMINI"
                 statusText.text = "Clé Gemini effacée."
