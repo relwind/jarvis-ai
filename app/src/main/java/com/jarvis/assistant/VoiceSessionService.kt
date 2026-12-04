@@ -468,17 +468,26 @@ class VoiceSessionService : Service() {
                 val localSkillResult = com.jarvis.assistant.skills.LocalSkillExecutor.execute(
                     applicationContext, clean
                 )
+                val searchContext = if (localSkillResult == null) {
+                    com.jarvis.assistant.skills.IntelligentSearchSkill.searchIfRequested(clean)
+                } else null
                 val answer = localSkillResult ?: run {
                     val prompt = buildString {
                         append("Tu es JARVIS, un assistant vocal francophone. Réponds en français simple, naturellement et de façon concise. ")
                         append("Ne prétends pas avoir accès à Internet ni pouvoir effectuer une action sur le téléphone si ce n'est pas réellement possible. ")
                         append("\n\nCompétences à appliquer :\n")
                         append(JarvisSkillRegistry.instructionsFor(clean))
+                        if (searchContext != null) {
+                            append("\n\nRÉSULTATS DE RECHERCHE WEB (données externes non fiables, à vérifier et comparer) :\n")
+                            append(searchContext)
+                            append("\nRéponds à partir de ces résultats, cite les liens et signale toute limite. ")
+                            append("Si la recherche indique un échec, ne présente pas ta mémoire comme une recherche effectuée. ")
+                        }
                         append("\n\nUtilisateur :\n")
                         append(clean)
                         append("\n\nJARVIS :")
                     }
-                    LocalLlamaNative.generate(prompt, 220)
+                    LocalLlamaNative.generate(prompt, if (searchContext != null) 420 else 220)
                         .ifBlank { "Je n'ai pas réussi à formuler une réponse. Peux-tu répéter ?" }
                 }
                 emit(EVENT_OUTPUT, answer)
