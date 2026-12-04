@@ -15,6 +15,14 @@ data class JarvisSkill(
 )
 
 object JarvisSkillRegistry {
+    @Volatile private var disabledSkillIds: Set<String> = emptySet()
+
+    fun setEnabled(skillId: String, enabled: Boolean) {
+        disabledSkillIds = if (enabled) disabledSkillIds - skillId else disabledSkillIds + skillId
+    }
+
+    fun isEnabled(skillId: String): Boolean = skillId !in disabledSkillIds
+
     private val skills = listOf(
         JarvisSkill(
             id = "natural_conversation",
@@ -135,13 +143,14 @@ object JarvisSkillRegistry {
     fun selectFor(userText: String): List<JarvisSkill> {
         val normalized = normalize(userText)
         val selected = skills.filter { skill ->
-            skill.triggers.isNotEmpty() && skill.triggers.any { trigger ->
-                normalized.contains(normalize(trigger))
-            }
+            skill.id != "natural_conversation" &&
+                isEnabled(skill.id) &&
+                skill.triggers.isNotEmpty() && skill.triggers.any { trigger ->
+                    normalized.contains(normalize(trigger))
+                }
         }
-        return listOf(skills.first()) + selected
-            .filterNot { it.id == "natural_conversation" }
-            .distinctBy { it.id }
+        val conversation = skills.first()
+        return listOf(conversation) + selected.distinctBy { it.id }
     }
 
     fun instructionsFor(userText: String): String =
