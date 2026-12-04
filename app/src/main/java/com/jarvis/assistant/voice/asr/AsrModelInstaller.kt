@@ -7,6 +7,20 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Live progress for one file of the offline ASR model installation. */
+data class AsrDownloadProgress(
+    val fileName: String,
+    val fileIndex: Int,
+    val fileCount: Int,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val bytesPerSecond: Long,
+) {
+    val percent: Int get() = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+    val remainingSeconds: Long get() = if (bytesPerSecond > 0L && totalBytes > downloadedBytes)
+        (totalBytes - downloadedBytes) / bytesPerSecond else -1L
+}
+
 /** Downloads pinned, offline French ASR model files into JARVIS private storage. */
 object AsrModelInstaller {
     private data class ModelFile(
@@ -57,7 +71,7 @@ object AsrModelInstaller {
         }
     }
 
-    fun install(context: Context, onProgress: (String) -> Unit) {
+    fun install(context: Context, onProgress: (AsrDownloadProgress) -> Unit, onStatus: (String) -> Unit = {}) {
         val available = StatFs(context.filesDir.absolutePath).availableBytes
         require(available >= 260L * 1024L * 1024L) {
             "Espace insuffisant. Libère au moins 260 Mo avant l'installation des moteurs vocaux."
@@ -72,11 +86,11 @@ object AsrModelInstaller {
             val destination = if (item.directory.isEmpty()) File(root, item.name)
                 else File(sherpaDirectory, item.name)
             if (destination.isFile && destination.length() >= item.minimumBytes) {
-                onProgress("Modèle déjà présent : ${item.name}")
+                onStatus("Modèle déjà présent : ${item.name}")
                 return@forEachIndexed
             }
 
-            onProgress("Téléchargement ${index + 1}/${files.size} : ${item.name}")
+            onStatus("Téléchargement ${index + 1}/${files.size} : ${item.name}")
             val temporary = File(destination.parentFile, destination.name + ".part")
             val connection = (URL(item.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 25_000
@@ -89,13 +103,27 @@ object AsrModelInstaller {
                 check(connection.responseCode in 200..299) {
                     "Téléchargement impossible pour ${item.name} (HTTP ${connection.responseCode})."
                 }
+                val totalBytes = connection.contentLengthLong
+                val startedAt = System.nanoTime()
+                var downloadedBytes = 0L
                 connection.inputStream.use { input ->
                     FileOutputStream(temporary).use { output ->
-                        val buffer = ByteArray(1024 * 1024)
+                        val buffer = ByteArray(256 * 1024)
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
                             output.write(buffer, 0, count)
+                            downloadedBytes += count
+                            val elapsedSeconds = ((System.nanoTime() - startedAt) / 1_000_000_000.0).coerceAtLeast(0.1)
+                            val speed = (downloadedBytes / elapsedSeconds).toLong()
+                            onProgress(AsrDownloadProgress(
+                                fileName = item.name,
+                                fileIndex = index + 1,
+                                fileCount = files.size,
+                                downloadedBytes = downloadedBytes,
+                                totalBytes = totalBytes,
+                                bytesPerSecond = speed,
+                            ))
                         }
                         output.fd.sync()
                     }
@@ -113,6 +141,6 @@ object AsrModelInstaller {
             }
         }
         check(isInstalled(context)) { "Vérification finale des modèles vocaux échouée." }
-        onProgress("Les deux modèles vocaux sont installés et vérifiés.")
+        onStatus("Les deux modèles vocaux sont installés et vérifiés.")
     }
 }
