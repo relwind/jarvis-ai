@@ -24,14 +24,15 @@ object SupabaseSkillCatalog {
         val category: String,
         val version: String,
         val publisher: String,
-        val trustLevel: String
+        val trustLevel: String,
+        val isEnabled: Boolean
     )
 
     @Throws(IOException::class)
     fun fetchPublishedSkills(): List<SkillSummary> {
         val endpoint = PROJECT_URL +
             "/rest/v1/jarvis_skills" +
-            "?select=skill_id,name,description,category,version,publisher,trust_level" +
+            "?select=skill_id,name,description,category,version,publisher,trust_level,is_enabled" +
             "&status=eq.published&order=category.asc,name.asc"
 
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -82,7 +83,8 @@ object SupabaseSkillCatalog {
                         category = row.optString("category"),
                         version = row.optString("version"),
                         publisher = row.optString("publisher"),
-                        trustLevel = row.optString("trust_level")
+                        trustLevel = row.optString("trust_level"),
+                        isEnabled = row.optBoolean("is_enabled", true)
                     )
                 )
             }
