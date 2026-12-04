@@ -200,7 +200,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         "Catalogue synchronisé : ${skills.size} compétence(s).\n$preview"
                     }
-                    if (skills.isNotEmpty()) showSkillManager()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
