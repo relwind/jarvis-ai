@@ -19,6 +19,7 @@ import android.widget.TextView
 import org.json.JSONObject
 import com.jarvis.assistant.ai.GeminiChatEngine
 import com.jarvis.assistant.skills.JarvisSkillRegistry
+import com.jarvis.assistant.skills.LocalSkillExecutor
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
@@ -493,6 +494,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun askGemini(prompt: String) {
+        // Les Skills locaux prioritaires s'exécutent sur le téléphone, sans appel réseau.
+        val localSkillAnswer = LocalSkillExecutor.execute(this, prompt)
+        if (localSkillAnswer != null) {
+            transcriptText.text = "TOI :\\n$prompt\\n\\nJARVIS :\\n$localSkillAnswer"
+            statusText.text = "Skill local exécuté sur le téléphone."
+            if (!speakText(localSkillAnswer, "jarvis-local-skill")) {
+                statusText.text = "Résultat affiché. " + ttsStatusMessage
+            }
+            return
+        }
+
         if (!geminiEngine.isAvailable) {
             statusText.text = "Cerveau en ligne non configuré. Appuie sur CONFIGURER LE CERVEAU EN LIGNE."
             speakText("Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.", "gemini-not-configured")
