@@ -445,11 +445,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 result.onSuccess { answer ->
-                    transcriptText.text = "TOI :
-$prompt
-
-JARVIS :
-$answer"
+                    transcriptText.text = "TOI :\n$prompt\n\nJARVIS :\n$answer"
                     statusText.text = "Réponse reçue de Gemini."
                     textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
                 }.onFailure { error ->
@@ -464,7 +460,7 @@ $answer"
         }
     }
 
-    private fun extractText(json: String?, key: String) {
+    private fun extractText(json: String?, key: String): String {
         if (json.isNullOrBlank()) return ""
         return try { JSONObject(json).optString(key, "").trim() } catch (_: Exception) { "" }
     }
