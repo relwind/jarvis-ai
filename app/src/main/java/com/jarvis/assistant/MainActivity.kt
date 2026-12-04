@@ -2,233 +2,337 @@ package com.jarvis.assistant
 
 import android.Manifest
 import android.app.Activity
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
+import org.vosk.LibVosk
+import org.vosk.LogLevel
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.Normalizer
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.zip.ZipInputStream
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
-    private val audioRequestCode = 1001
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val audioExecutor = Executors.newSingleThreadExecutor()
-    @Volatile private var activityDestroyed = false
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var textToSpeech: TextToSpeech? = null
+    companion object {
+        private const val AUDIO_PERMISSION_REQUEST = 1001
+        private const val MODEL_NAME = "vosk-model-small-fr-0.22"
+        private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip"
+        private const val SAMPLE_RATE = 16000.0f
+    }
+
     private lateinit var statusText: TextView
-    private lateinit var resultText: TextView
-    private lateinit var listenButton: Button
+    private lateinit var transcriptText: TextView
+    private lateinit var dictationButton: Button
+    private var model: Model? = null
+    private var speechService: SpeechService? = null
+    private var textToSpeech: TextToSpeech? = null
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val transcript = StringBuilder()
+    @Volatile private var destroyed = false
+    private var finishPhraseDetected = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         textToSpeech = TextToSpeech(this, this)
         statusText = TextView(this).apply {
-            text = "JARVIS est prêt."
-            textSize = 18f
+            text = "Préparation du moteur vocal hors ligne…"
+            textSize = 17f
             gravity = Gravity.CENTER
         }
-        resultText = TextView(this).apply {
-            text = "Ton message apparaîtra ici."
-            textSize = 20f
-            gravity = Gravity.CENTER
+        transcriptText = TextView(this).apply {
+            text = "La dictée apparaîtra ici."
+            textSize = 19f
+            setPadding(8, 20, 8, 20)
         }
-        listenButton = Button(this).apply {
-            text = "PARLER À JARVIS"
-            setOnClickListener { beginVoiceTest() }
+        dictationButton = Button(this).apply {
+            text = "PRÉPARATION…"
+            isEnabled = false
+            setOnClickListener { onDictationButtonPressed() }
         }
-
+        val scroll = ScrollView(this).apply { addView(transcriptText) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(28, 28, 28, 28)
+            setPadding(24, 24, 24, 24)
             addView(statusText)
-            addView(resultText)
-            addView(listenButton)
+            addView(scroll, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            ))
+            addView(dictationButton)
         }
         setContentView(layout)
+        prepareOfflineModel()
     }
 
-    private fun beginVoiceTest() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            statusText.text = "Aucun service de reconnaissance vocale Android n'est disponible."
+    private fun prepareOfflineModel() {
+        dictationButton.isEnabled = false
+        statusText.text = "Téléchargement du modèle français (environ 41 Mo), une seule fois…"
+        worker.execute {
+            try {
+                val directory = ensureModelInstalled()
+                val loadedModel = Model(directory.absolutePath)
+                LibVosk.setLogLevel(LogLevel.INFO)
+                model = loadedModel
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    statusText.text = "Moteur français prêt. La reconnaissance fonctionnera hors ligne."
+                    dictationButton.text = "COMMENCER LA DICTÉE"
+                    dictationButton.isEnabled = true
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    statusText.text = "Préparation impossible : " + (error.message ?: error.javaClass.simpleName)
+                    dictationButton.text = "RÉESSAYER LE TÉLÉCHARGEMENT"
+                    dictationButton.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun ensureModelInstalled(): File {
+        val modelDirectory = File(filesDir, MODEL_NAME)
+        val requiredFile = File(modelDirectory, "am/final.mdl")
+        if (requiredFile.isFile && File(modelDirectory, "conf/model.conf").isFile) return modelDirectory
+
+        val archive = File(cacheDir, "$MODEL_NAME.zip.part")
+        val completedArchive = File(cacheDir, "$MODEL_NAME.zip")
+        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 90000
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) {
+                throw IOException("Téléchargement du modèle : HTTP " + connection.responseCode)
+            }
+            BufferedInputStream(connection.inputStream).use { input ->
+                FileOutputStream(archive).use { fileOutput ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        fileOutput.write(buffer, 0, count)
+                    }
+                    fileOutput.fd.sync()
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (!archive.renameTo(completedArchive)) {
+            archive.copyTo(completedArchive, overwrite = true)
+            archive.delete()
+        }
+
+        if (modelDirectory.exists()) modelDirectory.deleteRecursively()
+        val root = filesDir.canonicalFile
+        ZipInputStream(BufferedInputStream(FileInputStream(completedArchive))).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val output = File(filesDir, entry.name).canonicalFile
+                if (!output.path.startsWith(root.path + File.separator)) {
+                    throw IOException("Archive du modèle invalide.")
+                }
+                if (entry.isDirectory) {
+                    output.mkdirs()
+                } else {
+                    output.parentFile?.mkdirs()
+                    BufferedOutputStream(FileOutputStream(output)).use { stream ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = zip.read(buffer)
+                            if (count < 0) break
+                            stream.write(buffer, 0, count)
+                        }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        completedArchive.delete()
+        if (!requiredFile.isFile || !File(modelDirectory, "conf/model.conf").isFile) {
+            throw IOException("Le modèle français téléchargé est incomplet.")
+        }
+        return modelDirectory
+    }
+
+    private fun onDictationButtonPressed() {
+        if (speechService != null) {
+            stopDictation(byVoice = false)
+            return
+        }
+        if (model == null) {
+            prepareOfflineModel()
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), audioRequestCode)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
             return
         }
-        listenButton.isEnabled = false
-        statusText.text = "Vérification du microphone…"
-        audioExecutor.execute {
-            val microphoneResult = testMicrophone()
-            mainHandler.post {
-                if (activityDestroyed) return@post
-                if (microphoneResult != null) {
-                    listenButton.isEnabled = true
-                    statusText.text = microphoneResult
-                } else {
-                    startRecognition()
-                }
-            }
-        }
+        startDictation()
     }
 
-    // Opens the real microphone briefly, records a small buffer, then releases it
-    // before SpeechRecognizer starts. This catches many device/permission/audio failures.
-    private fun testMicrophone(): String? {
-        val sampleRates = intArrayOf(16000, 44100, 48000)
-        for (sampleRate in sampleRates) {
-            val minBuffer = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBuffer <= 0) continue
-
-            var recorder: AudioRecord? = null
-            try {
-                recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuffer, sampleRate / 2)
-                )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) continue
-
-                recorder.startRecording()
-                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) continue
-
-                val audioBuffer = ShortArray(maxOf(1024, sampleRate / 8))
-                val readCount = recorder.read(audioBuffer, 0, audioBuffer.size)
-                if (readCount > 0) return null
-            } catch (_: SecurityException) {
-                return "Android refuse l'accès au microphone. Vérifie l'autorisation de JARVIS."
-            } catch (_: Exception) {
-                // Try the next common input sample rate.
-            } finally {
-                try {
-                    if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                        recorder.stop()
-                    }
-                } catch (_: Exception) {
-                }
-                try {
-                    recorder?.release()
-                } catch (_: Exception) {
-                }
-            }
-        }
-        return "Le microphone ne fournit aucun son à Android. Vérifie le micro, l'accès micro du téléphone et ferme les applications d'appel ou d'enregistrement."
-    }
-
-    private fun startRecognition() {
-        if (activityDestroyed) return
+    private fun startDictation() {
         try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            val recognizer = speechRecognizer ?: run {
-                listenButton.isEnabled = true
-                statusText.text = "Impossible de créer le service vocal Android."
-                return
-            }
-
-            recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    statusText.text = "J'écoute… Prends ton temps, je laisse une pause avant de terminer."
-                }
-
-                override fun onBeginningOfSpeech() {
-                    statusText.text = "Je t'entends… continue."
-                }
-
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-                override fun onEndOfSpeech() {
-                    statusText.text = "J'ai reçu ta voix. Je cherche les mots…"
-                }
-
-                override fun onError(error: Int) {
-                    listenButton.isEnabled = true
-                    statusText.text = when (error) {
-                        SpeechRecognizer.ERROR_AUDIO -> "Le test micro a réussi, mais le service vocal Android n'a pas pu traiter l'audio (code 3)."
-                        SpeechRecognizer.ERROR_CLIENT -> "Le service vocal Android s'est arrêté (code 5)."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Android a refusé l'accès au microphone. Vérifie l'autorisation de JARVIS."
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Le service vocal ne répond pas sur Internet. Vérifie ta connexion."
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Je n'ai pas reconnu de mots. Parle clairement et près du micro."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Le service vocal est déjà occupé. Attends quelques secondes."
-                        SpeechRecognizer.ERROR_SERVER -> "Le serveur de reconnaissance vocale a échoué. Réessaie avec une connexion stable."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Je n'ai détecté aucune parole. Appuie sur le bouton puis parle."
-                        12 -> "La langue française n'est pas prise en charge par le service vocal installé."
-                        13 -> "Le pack de langue française n'est pas disponible dans le service vocal."
-                        else -> "Le service vocal Android a renvoyé l'erreur $error."
+            transcript.setLength(0)
+            finishPhraseDetected = false
+            transcriptText.text = ""
+            val recognizer = Recognizer(model, SAMPLE_RATE)
+            val service = SpeechService(recognizer, SAMPLE_RATE)
+            speechService = service
+            dictationButton.text = "ARRÊTER LA DICTÉE"
+            statusText.text = "J'écoute en continu. Tu peux faire de longues pauses."
+            service.startListening(object : RecognitionListener {
+                override fun onPartialResult(hypothesis: String?) {
+                    val text = extractText(hypothesis, "partial")
+                    if (text.isNotBlank()) runOnUiThread {
+                        if (!destroyed) showTranscript(text)
                     }
                 }
 
-                override fun onResults(results: Bundle?) {
-                    val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull().orEmpty()
-                    resultText.text = if (phrase.isBlank()) "Aucune phrase reconnue." else phrase
-                    statusText.text = if (phrase.isBlank()) "Le service vocal n'a renvoyé aucun texte." else "Message reçu."
-                    listenButton.isEnabled = true
-                    if (phrase.isNotBlank()) {
-                        textToSpeech?.speak("J'ai compris : $phrase", TextToSpeech.QUEUE_FLUSH, null, "jarvis-confirm")
+                override fun onResult(hypothesis: String?) {
+                    val text = extractText(hypothesis, "text")
+                    if (text.isBlank()) return
+                    if (isFinishCommand(text)) {
+                        finishPhraseDetected = true
+                        runOnUiThread {
+                            if (!destroyed) stopDictation(byVoice = true)
+                        }
+                    } else {
+                        runOnUiThread {
+                            if (!destroyed) appendTranscript(text)
+                        }
                     }
                 }
 
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                    if (!partial.isNullOrBlank()) resultText.text = partial
+                override fun onFinalResult(hypothesis: String?) {
+                    val finalText = extractText(hypothesis, "text")
+                    runOnUiThread {
+                        if (destroyed) return@runOnUiThread
+                        if (finalText.isNotBlank() && !isFinishCommand(finalText)) appendTranscript(finalText)
+                        speechService = null
+                        dictationButton.text = "RECOMMENCER LA DICTÉE"
+                        dictationButton.isEnabled = true
+                        statusText.text = if (finishPhraseDetected) {
+                            "Dictée terminée sur ta commande vocale."
+                        } else {
+                            "Dictée arrêtée."
+                        }
+                        if (finishPhraseDetected) {
+                            textToSpeech?.speak(
+                                "D'accord, j'ai terminé la dictée.",
+                                TextToSpeech.QUEUE_FLUSH, null, "dictation-finished"
+                            )
+                        }
+                    }
                 }
 
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                override fun onError(exception: Exception?) {
+                    runOnUiThread {
+                        if (destroyed) return@runOnUiThread
+                        speechService = null
+                        dictationButton.text = "RECOMMENCER LA DICTÉE"
+                        dictationButton.isEnabled = true
+                        statusText.text = "Erreur de reconnaissance : " +
+                            (exception?.message ?: "inconnue")
+                    }
+                }
+
+                override fun onTimeout() {
+                    runOnUiThread {
+                        if (!destroyed) {
+                            statusText.text = "Le moteur vocal a interrompu l'écoute. Tu peux recommencer."
+                            speechService = null
+                            dictationButton.text = "RECOMMENCER LA DICTÉE"
+                            dictationButton.isEnabled = true
+                        }
+                    }
+                }
             })
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fr-FR")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                // Demande au service vocal de laisser une fenêtre d'écoute plus longue.
-                // Ces valeurs restent des indications : certains services Android les ignorent.
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 30000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-            }
-
-            statusText.text = "Connexion au service vocal…"
-            recognizer.startListening(intent)
-        } catch (exception: Exception) {
-            listenButton.isEnabled = true
-            statusText.text = "Impossible de lancer l'écoute : ${exception.javaClass.simpleName}."
+        } catch (error: Exception) {
+            speechService = null
+            dictationButton.text = "RECOMMENCER LA DICTÉE"
+            dictationButton.isEnabled = true
+            statusText.text = "Impossible de démarrer le microphone : " +
+                (error.message ?: error.javaClass.simpleName)
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    private fun extractText(json: String?, key: String): String {
+        if (json.isNullOrBlank()) return ""
+        return try { JSONObject(json).optString(key, "").trim() } catch (_: Exception) { "" }
+    }
+
+    private fun normalize(value: String): String {
+        val withoutAccents = Normalizer.normalize(value.lowercase(Locale.FRENCH), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        return withoutAccents.replace(Regex("[^a-z0-9' ]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun isFinishCommand(value: String): Boolean {
+        val normalized = normalize(value)
+        return normalized == "jarvis j ai termine" ||
+            normalized == "jarvis j'ai termine" ||
+            normalized == "j ai termine" ||
+            normalized == "j'ai termine"
+    }
+
+    private fun appendTranscript(value: String) {
+        val clean = value.trim()
+        if (clean.isBlank()) return
+        if (transcript.toString().trim().endsWith(clean)) return
+        if (transcript.isNotEmpty()) transcript.append(' ')
+        transcript.append(clean)
+        transcriptText.text = transcript.toString()
+    }
+
+    private fun showTranscript(partial: String) {
+        val committed = transcript.toString().trim()
+        transcriptText.text = if (committed.isBlank()) partial else "$committed $partial"
+    }
+
+    private fun stopDictation(byVoice: Boolean) {
+        val service = speechService ?: return
+        finishPhraseDetected = byVoice
+        dictationButton.isEnabled = false
+        statusText.text = if (byVoice) "Commande de fin détectée. Je termine…" else "Arrêt de la dictée…"
+        service.stop()
+        speechService = null
+        dictationButton.isEnabled = true
+        dictationButton.text = "RECOMMENCER LA DICTÉE"
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == audioRequestCode) {
+        if (requestCode == AUDIO_PERMISSION_REQUEST) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                beginVoiceTest()
+                startDictation()
             } else {
                 statusText.text = "Autorisation du microphone refusée."
             }
@@ -236,17 +340,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            textToSpeech?.language = Locale.FRENCH
-        }
+        if (status == TextToSpeech.SUCCESS) textToSpeech?.language = Locale.FRENCH
     }
 
     override fun onDestroy() {
-        activityDestroyed = true
-        audioExecutor.shutdownNow()
-        speechRecognizer?.cancel()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        destroyed = true
+        speechService?.stop()
+        speechService?.shutdown()
+        speechService = null
+        worker.shutdownNow()
         textToSpeech?.shutdown()
         super.onDestroy()
     }
