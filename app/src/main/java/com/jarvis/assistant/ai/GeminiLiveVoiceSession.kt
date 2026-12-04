@@ -73,6 +73,7 @@ class GeminiLiveVoiceSession(
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
     @Volatile private var automaticGainControl: AutomaticGainControl? = null
     @Volatile private var setupComplete = false
+    @Volatile private var userRequestedStop = false
 
     /** Connect once for one explicit user-started conversation. */
     fun start(ephemeralToken: String) {
@@ -87,6 +88,7 @@ class GeminiLiveVoiceSession(
             listener.onError("Le jeton vocal temporaire est absent ou invalide.")
             return
         }
+        userRequestedStop = false
         active.set(true)
         listener.onStatus("Connexion sécurisée à Gemini Live…")
         val encoded = URLEncoder.encode(token, "UTF-8")
@@ -113,15 +115,21 @@ class GeminiLiveVoiceSession(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                val wasActive = active.getAndSet(false)
                 stopAudioResources()
-                active.set(false)
-                listener.onStatus("Conversation vocale fermée.")
+                if (wasActive && !userRequestedStop) {
+                    listener.onError("Gemini a fermé la connexion (code $code). Reconnexion en cours.")
+                } else {
+                    listener.onStatus("Conversation vocale fermée.")
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
+                val wasActive = active.getAndSet(false)
                 stopAudioResources()
-                active.set(false)
-                listener.onError("Connexion vocale interrompue : ${error.message ?: "erreur réseau"}.")
+                if (wasActive && !userRequestedStop) {
+                    listener.onError("Connexion vocale interrompue : ${error.message ?: "erreur réseau"}.")
+                }
             }
         })
     }
@@ -137,6 +145,7 @@ class GeminiLiveVoiceSession(
 
     /** Stop microphone, playback and the WebSocket immediately. */
     fun stop() {
+        userRequestedStop = true
         if (!active.getAndSet(false)) return
         microphoneRunning.set(false)
         try {
@@ -182,6 +191,21 @@ class GeminiLiveVoiceSession(
             "setup",
             JSONObject()
                 .put("model", model)
+                .put(
+                    "realtimeInputConfig",
+                    JSONObject()
+                        .put(
+                            "automaticActivityDetection",
+                            JSONObject()
+                                .put("disabled", false)
+                                .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                                .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                                .put("prefixPaddingMs", 40)
+                                .put("silenceDurationMs", 1000)
+                        )
+                        .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
+                        .put("turnCoverage", "TURN_INCLUDES_ONLY_ACTIVITY")
+                )
                 .put(
                     "generationConfig",
                     JSONObject()
