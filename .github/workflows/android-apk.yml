@@ -22,12 +22,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK and native toolchain
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
+      - name: Build debug APK (including llama.cpp for arm64-v8a)
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK artifact
@@ -44,7 +50,8 @@ jobs:
           tag_name: jarvis-test-${{ github.run_number }}
           name: JARVIS Android test ${{ github.run_number }}
           body: |
-            Version de test de JARVIS.
+            Version de test de JARVIS avec le moteur natif llama.cpp.
+            Le modèle GGUF n'est pas encore intégré à cette étape.
             APK debug non signé pour publication Play Store. À installer uniquement pour les essais.
           files: app/build/outputs/apk/debug/app-debug.apk
           make_latest: true
