@@ -18,6 +18,8 @@ object LocalSkillExecutor {
     fun execute(context: Context, userText: String): String? {
         val normalized = normalize(userText)
 
+        PhoneControlSkill.execute(context, userText)?.let { return it }
+
         if (JarvisSkillRegistry.isEnabled("notes") && isNoteListRequest(normalized)) {
             val notes = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(NOTES_KEY, "").orEmpty()
