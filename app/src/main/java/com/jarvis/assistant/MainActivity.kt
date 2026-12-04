@@ -7,6 +7,8 @@ import android.app.ActivityManager
 import android.graphics.Color
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.os.StatFs
 import android.os.VibrationEffect
@@ -74,6 +76,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var wakeDetector: OpenWakeWord? = null
     @Volatile private var wakeEnabled = false
     @Volatile private var wakeAwaitingCommand = false
+    @Volatile private var conversationMode = false
+    private val conversationHandler = Handler(Looper.getMainLooper())
+    private var turnSilenceRunnable: Runnable? = null
     private var pendingWakeStart = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
@@ -431,6 +436,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (wakeEnabled) {
             wakeEnabled = false
             wakeAwaitingCommand = false
+            conversationMode = false
+            cancelTurnSilenceTimer()
             wakeButton.text = "ACTIVER « HEY JARVIS »"
             statusText.text = "Détection du mot-clé désactivée."
             audioStopExecutor.execute { wakeDetector?.stop() }
@@ -465,6 +472,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             wakeDetector?.start {
                 if (!wakeEnabled || wakeAwaitingCommand || speechService != null) return@start
                 wakeAwaitingCommand = true
+                conversationMode = true
                 statusText.text = "Mot-clé détecté. Je prépare le microphone…"
                 audioStopExecutor.execute {
                     try {
@@ -568,7 +576,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
                         appendTranscript(text)
-                        if (isFinishCommand(text)) {
+                        if (conversationMode && isSleepCommand(text)) {
+                            conversationMode = false
+                            wakeEnabled = false
+                            wakeAwaitingCommand = false
+                            cancelTurnSilenceTimer()
+                            statusText.text = "Conversation terminée. Dis « Hey Jarvis » pour me rappeler."
+                            stopDictation(byVoice = true)
+                        } else if (conversationMode) {
+                            scheduleConversationTurnEnd()
+                        }
+                        if (!conversationMode && isFinishCommand(text)) {
                             finishPhraseDetected = true
                             stopDictation(byVoice = true)
                         }
@@ -581,6 +599,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (destroyed) return@runOnUiThread
                         if (finalText.isNotBlank() && !isFinishCommand(finalText)) appendTranscript(finalText)
                         releaseSpeechResources(service)
+                        cancelTurnSilenceTimer()
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
@@ -596,10 +615,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val isHomework = JarvisSkillRegistry.selectFor(prompt)
                                 .any { it.id == "homework_solver" || it.id == "homework_dictation" }
                             if (isHomework) {
+                                conversationMode = false
                                 prepareHomeworkDictation(prompt)
-                            } else {
+                            } else if (conversationMode && !isSleepCommand(prompt)) {
+                                askGemini(prompt)
+                            } else if (!isSleepCommand(prompt)) {
                                 askGemini(prompt)
                             }
+                        } else if (conversationMode) {
+                            statusText.text = "Je n'ai pas bien entendu. Je reste à l'écoute."
+                            startDictation()
                         } else {
                             speakText("Je n'ai pas reçu de demande. Tu peux recommencer.", "empty-request")
                         }
@@ -820,13 +845,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "Skill local exécuté sur le téléphone."
             if (!speakText(localSkillAnswer, "jarvis-local-skill")) {
                 statusText.text = "Résultat affiché. " + ttsStatusMessage
+                if (conversationMode) startDictation()
             }
             return
         }
 
         if (!geminiEngine.isAvailable) {
             statusText.text = "Cerveau en ligne non configuré. Appuie sur CONFIGURER LE CERVEAU EN LIGNE."
-            speakText("Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.", "gemini-not-configured")
+            if (!speakText("Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.", "gemini-not-configured") && conversationMode) startDictation()
             return
         }
 
@@ -840,11 +866,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     statusText.text = "Réponse reçue de Gemini."
                     if (!speakText(answer, "jarvis-answer")) {
                         statusText.text = "Réponse reçue et affichée. " + ttsStatusMessage
+                        if (conversationMode) startDictation()
                     }
                 }.onFailure { error ->
                     statusText.text = "Gemini indisponible : " + (error.message ?: "erreur réseau") +
                         ". Le cerveau local sera ajouté comme secours."
-                    speakText("Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.", "gemini-error")
+                    if (!speakText("Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.", "gemini-error") && conversationMode) startDictation()
                 }
             }
         }
@@ -860,6 +887,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .replace(Regex("\\p{Mn}+"), "")
         return withoutAccents.replace(Regex("[^a-z0-9' ]"), " ")
             .replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun isSleepCommand(value: String): Boolean {
+        val normalized = normalize(value)
+        return listOf("jarvis dors", "dors jarvis", "arrete la conversation", "arrete de m ecouter", "fin de conversation", "bonne nuit jarvis").any { normalized.contains(it) }
+    }
+
+    private fun scheduleConversationTurnEnd() {
+        cancelTurnSilenceTimer()
+        val task = Runnable {
+            if (conversationMode && speechService != null && !stopRequested) {
+                statusText.text = "Pause détectée. Je prépare ma réponse…"
+                stopDictation(byVoice = true)
+            }
+        }
+        turnSilenceRunnable = task
+        conversationHandler.postDelayed(task, 1400L)
+    }
+
+    private fun cancelTurnSilenceTimer() {
+        turnSilenceRunnable?.let { conversationHandler.removeCallbacks(it) }
+        turnSilenceRunnable = null
     }
 
     private fun isFinishCommand(value: String): Boolean {
@@ -960,6 +1009,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (destroyed || !wakeEnabled) return@runOnUiThread
                     if (utteranceId == "wake-ack") {
                         startDictation()
+                    } else if (conversationMode && speechService == null) {
+                        startDictation()
                     } else if (wakeAwaitingCommand && speechService == null) {
                         resumeWakeDetectionAfterSpeech()
                     }
@@ -1032,6 +1083,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (wakeEnabled) {
             wakeEnabled = false
             wakeAwaitingCommand = false
+            conversationMode = false
+            cancelTurnSilenceTimer()
             audioStopExecutor.execute { wakeDetector?.stop() }
             if (::wakeButton.isInitialized) wakeButton.text = "ACTIVER « HEY JARVIS »"
             if (::statusText.isInitialized) statusText.text = "Veille arrêtée car JARVIS passe en arrière-plan. L'écoute permanente viendra avec le service dédié."
@@ -1041,6 +1094,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         destroyed = true
+        conversationMode = false
+        cancelTurnSilenceTimer()
         val service = speechService
         wakeEnabled = false
         try { wakeDetector?.release() } catch (_: Exception) { }
