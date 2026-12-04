@@ -16,7 +16,8 @@ object IntelligentSearchSkill {
     fun searchIfRequested(userText: String): String? {
         val query = extractQuery(userText) ?: return null
         return runCatching { search(query) }.getOrElse { error ->
-            "RECHERCHE IMPOSSIBLE : ${error.message ?: "erreur réseau inconnue"}. " +
+            val detail = error.message ?: "erreur réseau inconnue"
+            "RECHERCHE IMPOSSIBLE : $detail. " +
                 "Aucune source Web n'a pu être vérifiée. Ne présente pas une réponse issue de ta mémoire comme une recherche."
         }
     }
