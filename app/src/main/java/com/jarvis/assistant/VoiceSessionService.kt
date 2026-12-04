@@ -117,7 +117,6 @@ class VoiceSessionService : Service() {
                         }
 
                         override fun onError(message: String) {
-                            emit(EVENT_ERROR, message)
                             handleConnectionLost(message)
                         }
                     },
@@ -127,7 +126,6 @@ class VoiceSessionService : Service() {
                 if (isRunning) session.start(token) else session.stop()
             } catch (error: Exception) {
                 val message = error.message ?: "Impossible de démarrer JARVIS Live."
-                emit(EVENT_ERROR, message)
                 handleConnectionLost(message)
             } finally {
                 starting.set(false)
