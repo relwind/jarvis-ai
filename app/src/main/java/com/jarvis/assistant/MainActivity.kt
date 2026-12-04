@@ -105,6 +105,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
     private var pendingWakeStart = false
+    private var voiceRestartAttempts = 0
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -570,6 +571,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         wakeEnabled = true
         wakeAwaitingCommand = true
         conversationMode = true
+        voiceRestartAttempts = 0
         wakeButton.text = "FERMER LA CONVERSATION"
         setOrbState("listening")
         statusText.text = "Conversation active. Parle naturellement, je t'écoute."
@@ -672,6 +674,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         pauseWakeForDictation { startDictation() }
     }
 
+    private fun scheduleConversationRestart(reason: String) {
+        if (!conversationMode || !wakeEnabled || destroyed) return
+        if (voiceRestartAttempts >= 3) {
+            statusText.text = "$reason L'écoute ne redémarre pas. Ferme puis relance la conversation."
+            setOrbState("idle")
+            return
+        }
+        voiceRestartAttempts++
+        statusText.text = "$reason Je relance l'écoute (${voiceRestartAttempts}/3)…"
+        conversationHandler.postDelayed({
+            if (!destroyed && conversationMode && wakeEnabled && speechService == null) {
+                startDictation()
+            }
+        }, 900L)
+    }
+
     private fun startDictation() {
         try {
             transcript.setLength(0)
@@ -691,6 +709,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (text.isNotBlank()) runOnUiThread {
                         if (!destroyed) {
                             cancelTurnSilenceTimer()
+                            voiceRestartAttempts = 0
                             showTranscript(text)
                         }
                     }
@@ -768,16 +787,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
-                        statusText.text = "Erreur de reconnaissance : " +
-                            (exception?.message ?: "inconnue")
+                        val reason = "Erreur de reconnaissance : " +
+                            (exception?.message ?: "inconnue") + "."
+                        statusText.text = reason
+                        scheduleConversationRestart(reason)
                     }
                 }
 
                 override fun onTimeout() {
                     runOnUiThread {
                         if (!destroyed) {
-                            statusText.text = "Le moteur vocal a interrompu l'écoute. Tu peux recommencer."
+                            val reason = "Le moteur vocal a interrompu l'écoute."
+                            statusText.text = reason
                             releaseSpeechResources(service)
+                            scheduleConversationRestart(reason)
                             stopRequested = false
                             dictationButton.text = "RECOMMENCER LA DICTÉE"
                             dictationButton.isEnabled = true
@@ -789,8 +812,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             releaseSpeechResources()
             dictationButton.text = "RECOMMENCER LA DICTÉE"
             dictationButton.isEnabled = true
-            statusText.text = "Impossible de démarrer le microphone : " +
+            val reason = "Impossible de démarrer le microphone : " +
                 (error.message ?: error.javaClass.simpleName)
+            statusText.text = reason
+            scheduleConversationRestart(reason)
         }
     }
 
@@ -1158,6 +1183,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onError(utteranceId: String?) {
                 runOnUiThread {
                     if (!destroyed && wakeEnabled && utteranceId == "wake-ack") startDictation()
+                    else if (!destroyed && conversationMode && speechService == null) {
+                        scheduleConversationRestart("La lecture vocale a été interrompue.")
+                    }
                 }
             }
         })
@@ -1232,6 +1260,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         orbAnimator = null
         stopService(Intent(this, VoiceSessionService::class.java))
         conversationMode = false
+        voiceRestartAttempts = 0
         cancelTurnSilenceTimer()
         val service = speechService
         wakeEnabled = false
