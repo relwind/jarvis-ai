@@ -18,7 +18,7 @@ object LocalSkillExecutor {
     fun execute(context: Context, userText: String): String? {
         val normalized = normalize(userText)
 
-        if (isNoteListRequest(normalized)) {
+        if (JarvisSkillRegistry.isEnabled("notes") && isNoteListRequest(normalized)) {
             val notes = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(NOTES_KEY, "").orEmpty()
                 .lines()
@@ -31,7 +31,7 @@ object LocalSkillExecutor {
             }
         }
 
-        val note = extractNote(userText, normalized)
+        val note = if (JarvisSkillRegistry.isEnabled("notes")) extractNote(userText, normalized) else null
         if (note != null) {
             val cleanNote = note.trim().take(1000)
             if (cleanNote.isBlank()) return "Dis-moi ce que tu veux que je note."
@@ -43,6 +43,7 @@ object LocalSkillExecutor {
             return "C'est noté. J'ai enregistré : $cleanNote"
         }
 
+        if (!JarvisSkillRegistry.isEnabled("calculator")) return null
         val expression = extractCalculation(userText, normalized) ?: return null
         return try {
             val value = SafeArithmeticParser(expression).parse()
