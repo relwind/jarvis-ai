@@ -125,6 +125,23 @@ object JarvisSkillRegistry {
             instruction = "NOTES : utilise uniquement les notes réellement enregistrées dans l'application. Ne prétends jamais enregistrer une note si l'outil local n'a pas confirmé l'enregistrement."
         ),
         JarvisSkill(
+            id = "intelligent_search",
+            name = "Recherche intelligente",
+            description = "Recherche sur le Web, confronte plusieurs résultats et distingue les informations vérifiées des éléments incertains.",
+            triggers = listOf(
+                "recherche sur internet", "cherche sur internet", "fais une recherche",
+                "recherche web", "sur le web", "informations recentes", "information recente",
+                "actualites", "les actualites", "derniere nouvelle", "dernieres nouvelles",
+                "quel est le prix actuel", "prix aujourd hui", "a quelle date", "source officielle"
+            ),
+            instruction = "RECHERCHE INTELLIGENTE : utilise uniquement les résultats Web réellement fournis dans le contexte de recherche. " +
+                "Compare les informations provenant de plusieurs sources indépendantes, repère les accords et contradictions, " +
+                "privilégie les sources officielles et récentes, distingue les faits confirmés des affirmations non vérifiées, " +
+                "et indique les dates lorsque disponibles. Cite les titres, domaines et liens fournis. " +
+                "Ne prétends jamais avoir consulté une page qui n'apparaît pas dans les résultats. " +
+                "Si la recherche échoue ou si les sources sont insuffisantes, dis-le clairement et demande si l'utilisateur souhaite réessayer."
+        ),
+        JarvisSkill(
             id = "reasoning",
             name = "Analyse et raisonnement",
             description = "Structure les demandes complexes et distingue faits, hypothèses et limites.",
