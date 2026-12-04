@@ -100,9 +100,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 cancelTurnSilenceTimer()
                 try { textToSpeech?.stop() } catch (_: Exception) { }
                 wakeButton.isEnabled = true
-                wakeButton.text = "JARVIS\\nDÉMARRER"
+                wakeButton.text = if (wakeModeEnabled) "RÉACTIVATION…" else "ACTIVER LA VEILLE VOCALE"
                 setOrbState("idle")
-                statusText.text = "Conversation fermée. Le microphone est arrêté."
+                statusText.text = "Conversation terminée."
+                if (wakeModeEnabled && model != null &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    conversationHandler.postDelayed({ startWakeDetection() }, 700L)
+                }
             }
         }
     }
@@ -228,7 +232,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .apply { setPadding(dp(4), dp(8), dp(4), dp(4)) }
 
         wakeButton = Button(this).apply {
-            text = "JARVIS\\nDÉMARRER"
+            text = "ACTIVER LA VEILLE VOCALE"
             textSize = 17f
             setTextColor(Color.WHITE)
             isAllCaps = false
@@ -300,7 +304,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(label("Prêt quand tu l'es.", 21f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
             })
-            addView(label("Active une fois. Ensuite, parle librement.", 12f, muted).apply {
+            addView(label("Dis « Jarvis, une fois ». Ensuite, parle librement.", 12f, muted).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(7), 0, dp(17))
             })
@@ -544,6 +548,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     statusText.text = "Moteur français prêt. La reconnaissance fonctionnera hors ligne."
                     dictationButton.text = "COMMENCER LA DICTÉE"
                     dictationButton.isEnabled = true
+                    if (wakeModeEnabled) {
+                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            startWakeDetection()
+                        } else {
+                            pendingWakeStart = true
+                            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
+                        }
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -666,31 +678,40 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun onWakeButtonPressed() {
-        if (VoiceSessionService.isRunning || wakeEnabled) {
-            val stopIntent = Intent(this, VoiceSessionService::class.java)
-                .setAction(VoiceSessionService.ACTION_STOP)
-            startService(stopIntent)
-            wakeEnabled = false
-            wakeAwaitingCommand = false
-            conversationMode = false
+        if (VoiceSessionService.isRunning) {
+            startService(Intent(this, VoiceSessionService::class.java).setAction(VoiceSessionService.ACTION_STOP))
             wakeButton.isEnabled = false
             statusText.text = "Fermeture de la conversation…"
             return
         }
+        if (wakeEnabled && speechService != null) {
+            wakeModeEnabled = false
+            wakeEnabled = false
+            wakeAwaitingCommand = false
+            audioStopExecutor.execute { releaseSpeechResources() }
+            wakeButton.text = "ACTIVER LA VEILLE VOCALE"
+            statusText.text = "Veille vocale désactivée. Le microphone est libéré."
+            setOrbState("idle")
+            return
+        }
+        wakeModeEnabled = true
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingWakeStart = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
             return
         }
+        startWakeDetection()
+    }
 
-        pendingWakeStart = false
+    private fun startLiveConversation() {
+        if (destroyed || !wakeModeEnabled || VoiceSessionService.isRunning) return
         wakeEnabled = true
         wakeAwaitingCommand = true
         conversationMode = true
         wakeButton.isEnabled = false
         wakeButton.text = "CONNEXION…"
         setOrbState("thinking")
-        statusText.text = "Démarrage de la session vocale en arrière-plan…"
+        statusText.text = "Réveil détecté. Connexion à JARVIS…"
         val serviceIntent = Intent(this, VoiceSessionService::class.java)
             .setAction(VoiceSessionService.ACTION_START)
         try {
@@ -700,51 +721,104 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             wakeEnabled = false
             conversationMode = false
             wakeButton.isEnabled = true
-            wakeButton.text = "RÉESSAYER JARVIS"
+            wakeButton.text = "RÉESSAYER LA VEILLE"
             setOrbState("idle")
             statusText.text = error.message ?: "Impossible de démarrer le service vocal."
+            conversationHandler.postDelayed({ if (wakeModeEnabled) startWakeDetection() }, 1200L)
         }
     }
 
     private fun startWakeDetection() {
-        if (!wakeEnabled && speechService != null) return
+        if (destroyed || !wakeModeEnabled || VoiceSessionService.isRunning || speechService != null) return
+        val offlineModel = model
+        if (offlineModel == null) {
+            statusText.text = "Préparation du moteur français pour détecter « Jarvis, une fois »…"
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingWakeStart = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
+            return
+        }
         try {
-            if (wakeDetector == null) {
-                wakeDetector = OpenWakeWord.Builder(this)
-                    .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
-                    .setThreshold(0.5f)
-                    .setDebounceMs(2500L)
-                    .build()
-            }
+            val recognizer = Recognizer(offlineModel, SAMPLE_RATE)
+            activeRecognizer = recognizer
+            val service = SpeechService(recognizer, SAMPLE_RATE)
+            speechService = service
             wakeEnabled = true
             wakeAwaitingCommand = false
-            wakeButton.text = "FERMER LA CONVERSATION"
-            statusText.text = "En veille locale : prononce « Hey Jarvis »."
-            wakeDetector?.start {
-                if (!wakeEnabled || wakeAwaitingCommand || speechService != null) return@start
-                wakeAwaitingCommand = true
-                conversationMode = true
-                statusText.text = "Mot-clé détecté. Je prépare le microphone…"
-                audioStopExecutor.execute {
-                    try {
-                        wakeDetector?.stop()
-                    } finally {
-                        runOnUiThread {
-                            if (destroyed || !wakeEnabled) return@runOnUiThread
-                    if (conversationMode && speechService == null) setOrbState("listening")
-                            vibrateForWake()
-                            if (!speakText("Oui, je t'écoute.", "wake-ack")) {
-                                startDictation()
-                            }
-                        }
+            conversationMode = false
+            wakeButton.isEnabled = true
+            wakeButton.text = "DÉSACTIVER LA VEILLE"
+            statusText.text = "JARVIS est en veille locale. Dis « Jarvis, une fois »."
+            setOrbState("idle")
+            service.startListening(object : RecognitionListener {
+                override fun onPartialResult(hypothesis: String?) {
+                    val spoken = extractText(hypothesis, "partial")
+                    if (isWakeCommand(spoken)) onWakePhraseDetected(service)
+                }
+
+                override fun onResult(hypothesis: String?) {
+                    val spoken = extractText(hypothesis, "text")
+                    if (isWakeCommand(spoken)) onWakePhraseDetected(service)
+                }
+
+                override fun onFinalResult(hypothesis: String?) {
+                    runOnUiThread {
+                        if (destroyed || !wakeModeEnabled || wakeAwaitingCommand) return@runOnUiThread
+                        releaseSpeechResources(service)
+                        conversationHandler.postDelayed({ startWakeDetection() }, 500L)
                     }
                 }
-            }
+
+                override fun onError(exception: Exception?) {
+                    runOnUiThread {
+                        if (destroyed || !wakeModeEnabled || wakeAwaitingCommand) return@runOnUiThread
+                        releaseSpeechResources(service)
+                        statusText.text = "Veille vocale interrompue. Redémarrage…"
+                        conversationHandler.postDelayed({ startWakeDetection() }, 1000L)
+                    }
+                }
+
+                override fun onTimeout() {
+                    runOnUiThread {
+                        if (destroyed || !wakeModeEnabled || wakeAwaitingCommand) return@runOnUiThread
+                        releaseSpeechResources(service)
+                        conversationHandler.postDelayed({ startWakeDetection() }, 700L)
+                    }
+                }
+            })
         } catch (error: Exception) {
             wakeEnabled = false
-            wakeButton.text = "RÉESSAYER « HEY JARVIS »"
-            statusText.text = "Détection impossible : " + (error.message ?: error.javaClass.simpleName)
+            wakeButton.text = "RÉESSAYER LA VEILLE"
+            statusText.text = "Détection vocale impossible : " +
+                (error.message ?: error.javaClass.simpleName)
+            setOrbState("idle")
         }
+    }
+
+    private fun onWakePhraseDetected(service: SpeechService) {
+        if (!wakeEnabled || !wakeModeEnabled || wakeAwaitingCommand || VoiceSessionService.isRunning) return
+        wakeAwaitingCommand = true
+        statusText.post { if (!destroyed) statusText.text = "« Jarvis, une fois » détecté. Réveil en cours…" }
+        audioStopExecutor.execute {
+            releaseSpeechResources(service)
+            runOnUiThread {
+                if (destroyed || !wakeModeEnabled) return@runOnUiThread
+                vibrateForWake()
+                startLiveConversation()
+            }
+        }
+    }
+
+    private fun isWakeCommand(value: String): Boolean {
+        val normalized = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace("\\p{Mn}+".toRegex(), "")
+            .replace("[^a-z0-9 ]".toRegex(), " ")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+        return normalized.contains("jarvis une fois") ||
+            normalized.contains("jarvis une foix")
     }
 
     @Suppress("DEPRECATION")
@@ -1308,7 +1382,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 if (pendingWakeStart) {
                     pendingWakeStart = false
-                    onWakeButtonPressed()
+                    if (wakeModeEnabled) startWakeDetection() else startLiveConversation()
                 } else {
                     startDictation()
                 }
@@ -1417,6 +1491,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             wakeButton.text = "FERMER LA CONVERSATION"
             statusText.text = "La conversation JARVIS continue en arrière-plan."
             setOrbState("listening")
+        } else if (wakeModeEnabled && model != null && speechService == null &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startWakeDetection()
         }
     }
 
