@@ -73,10 +73,40 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
     llama_sampler * sampler = nullptr;
     try {
         const llama_vocab * vocab = llama_model_get_vocab(loaded_model);
+        std::string formatted_prompt;
+        const char * chat_template = llama_model_chat_template(loaded_model, nullptr);
+        if (chat_template != nullptr) {
+            const llama_chat_message messages[] = {
+                {"system", "Tu es JARVIS, un assistant personnel utile. Réponds en français simple, clairement et avec des étapes. Pour les exercices, explique le raisonnement et n'invente jamais les données manquantes."},
+                {"user", prompt.c_str()}
+            };
+            std::vector<char> chat_buffer(8192, '\\0');
+            int32_t formatted_size = llama_chat_apply_template(
+                chat_template, messages, 2, true, chat_buffer.data(), static_cast<int32_t>(chat_buffer.size())
+            );
+            if (formatted_size < 0) {
+                llama_free(ctx);
+                return env->NewStringUTF("Le format de conversation de ce modèle n'est pas pris en charge.");
+            }
+            if (formatted_size >= static_cast<int32_t>(chat_buffer.size())) {
+                chat_buffer.resize(static_cast<size_t>(formatted_size) + 1);
+                formatted_size = llama_chat_apply_template(
+                    chat_template, messages, 2, true, chat_buffer.data(), static_cast<int32_t>(chat_buffer.size())
+                );
+            }
+            if (formatted_size <= 0 || formatted_size >= static_cast<int32_t>(chat_buffer.size())) {
+                llama_free(ctx);
+                return env->NewStringUTF("Impossible de préparer le format de conversation du modèle.");
+            }
+            formatted_prompt.assign(chat_buffer.data(), static_cast<size_t>(formatted_size));
+        } else {
+            formatted_prompt = "System: Tu es JARVIS, assistant personnel. Réponds en français simple.\\nUser: " + prompt + "\\nAssistant:";
+        }
+
         std::vector<llama_token> tokens(4096);
         const int32_t token_count = llama_tokenize(
-            vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
-            tokens.data(), static_cast<int32_t>(tokens.size()), true, false
+            vocab, formatted_prompt.c_str(), static_cast<int32_t>(formatted_prompt.size()),
+            tokens.data(), static_cast<int32_t>(tokens.size()), true, true
         );
         if (token_count <= 0 || token_count > 512) {
             llama_free(ctx);
