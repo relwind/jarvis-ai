@@ -126,6 +126,20 @@ object JarvisSkillRegistry {
             instruction = "NOTES : utilise uniquement les notes réellement enregistrées dans l'application. Ne prétends jamais enregistrer une note si l'outil local n'a pas confirmé l'enregistrement."
         ),
         JarvisSkill(
+            id = "phone_control",
+            name = "Contrôle du téléphone",
+            description = "Ouvre les applications installées et certains réglages Android à la demande vocale.",
+            triggers = listOf(
+                "ouvre", "ouvrir", "lance", "lancer", "demarre", "demarrer",
+                "ouvre l application", "ouvre les parametres", "ouvre le wifi",
+                "ouvre le bluetooth"
+            ),
+            instruction = "CONTRÔLE DU TÉLÉPHONE : pour ouvrir une application, utilise l'action locale disponible. " +
+                "Ne prétends jamais avoir ouvert une application si l'exécution n'a pas confirmé le lancement. " +
+                "N'effectue aucune action sensible (envoi, suppression, achat, paiement ou modification de compte) sans confirmation explicite. " +
+                "Si l'application demandée est ambiguë ou absente, demande une précision ou explique qu'elle n'est pas installée."
+        ),
+        JarvisSkill(
             id = "intelligent_search",
             name = "Recherche intelligente",
             description = "Recherche sur le Web, confronte plusieurs résultats et distingue les informations vérifiées des éléments incertains.",
@@ -167,6 +181,7 @@ object JarvisSkillRegistry {
         val normalized = normalize(userText)
         val paddedText = " $normalized "
         val priority = mapOf(
+            "phone_control" to 5,
             "intelligent_search" to 10,
             "homework_dictation" to 20,
             "homework_solver" to 30,
