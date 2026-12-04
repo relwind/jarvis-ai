@@ -52,14 +52,16 @@ Deno.serve(async (request: Request) => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        uses: 1,
-        expireTime,
-        newSessionExpireTime,
-        liveConnectConstraints: {
-          model: MODEL,
-          config: {
-            sessionResumption: {},
-            responseModalities: ["AUDIO"],
+        authToken: {
+          uses: 1,
+          expireTime,
+          newSessionExpireTime,
+          liveConnectConstraints: {
+            model: MODEL,
+            config: {
+              sessionResumption: {},
+              responseModalities: ["AUDIO"],
+            },
           },
         },
       }),
