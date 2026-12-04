@@ -269,7 +269,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { testGeminiConnection() }
         }
         localModelButton = Button(this).apply {
-            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "CHARGER LE MODÈLE LOCAL" else "IMPORTER UN MODÈLE IA GGUF"
+            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "CHARGER LE CERVEAU LOCAL" else "INSTALLER LE CERVEAU LOCAL (GGUF)"
             actionButton(this)
             setOnClickListener { chooseLocalModelFile() }
         }
@@ -385,7 +385,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             "Architectures : $abis\n" +
             "Architecture 64 bits : $abi64\n" +
             "RAM totale : ${totalRamMb} Mo | disponible : ${freeRamMb} Mo\n" +
-            "Mémoire autorisée par Android pour l'application : ${activityManager.memoryClass} Mo\n" +
+            "Mémoire Android standard : ${activityManager.memoryClass} Mo | grande mémoire : ${activityManager.largeMemoryClass} Mo\n" +
             "Stockage disponible : ${availableStorageMb} Mo\n" +
             "Moteur IA local : ${LocalLlamaNative.status()}"
     }
