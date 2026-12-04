@@ -23,7 +23,7 @@ import java.util.concurrent.ExecutorService
  */
 class GeminiChatEngine(
     private val apiKeyProvider: () -> String?,
-    private val model: String = "gemini-2.5-flash-lite",
+    private val model: String = "gemini-3.5-flash-lite",
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
 ) : ChatEngine {
     override val id: String = "gemini:$model"
