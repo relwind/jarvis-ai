@@ -855,7 +855,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun onDictationButtonPressed() {
-        if (speechService != null) {
+        if (speechService != null && !wakeEnabled) {
             stopDictation(byVoice = false)
             return
         }
