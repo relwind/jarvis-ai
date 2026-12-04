@@ -9,6 +9,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
 import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import org.json.JSONObject
 import java.text.Normalizer
@@ -42,6 +44,8 @@ class VoiceSessionService : Service() {
 
     private val tokenExecutor = Executors.newSingleThreadExecutor()
     private val starting = AtomicBoolean(false)
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+    @Volatile private var reconnectAttempts = 0
     @Volatile private var liveSession: GeminiLiveVoiceSession? = null
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
 
@@ -78,51 +82,76 @@ class VoiceSessionService : Service() {
         }
         isRunning = true
         try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) { }
-        if (starting.compareAndSet(false, true) && liveSession == null) {
-            emit(EVENT_STATUS, "Connexion sécurisée à JARVIS Live…")
-            tokenExecutor.execute {
-                try {
-                    val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
-                    if (!isRunning) return@execute
-                    val session = GeminiLiveVoiceSession(
-                        applicationContext,
-                        object : GeminiLiveVoiceSession.Listener {
-                            override fun onStatus(message: String) {
-                                emit(EVENT_STATUS, message)
-                                updateNotification(message)
-                            }
+        connectLiveSession()
+        return START_NOT_STICKY
+    }
 
-                            override fun onInputTranscript(text: String) {
-                                emit(EVENT_INPUT, text)
-                                if (isSleepCommand(text)) stopVoiceSession("JARVIS est en veille.")
-                            }
+    /** Start a fresh Live socket. Each failed session is discarded before retrying. */
+    private fun connectLiveSession() {
+        if (!isRunning || liveSession != null || !starting.compareAndSet(false, true)) return
+        emit(EVENT_STATUS, "Connexion sécurisée à Gemini Live…")
+        tokenExecutor.execute {
+            try {
+                val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
+                if (!isRunning) return@execute
+                val session = GeminiLiveVoiceSession(
+                    applicationContext,
+                    object : GeminiLiveVoiceSession.Listener {
+                        override fun onStatus(message: String) {
+                            if (message.contains("t'écoute", ignoreCase = true)) reconnectAttempts = 0
+                            emit(EVENT_STATUS, message)
+                            updateNotification(message)
+                        }
 
-                            override fun onOutputTranscript(text: String) {
-                                emit(EVENT_OUTPUT, text)
-                            }
+                        override fun onInputTranscript(text: String) {
+                            emit(EVENT_INPUT, text)
+                            if (isSleepCommand(text)) stopVoiceSession("JARVIS est en veille.")
+                        }
 
-                            override fun onTurnComplete() {
-                                emit(EVENT_TURN, "")
-                            }
+                        override fun onOutputTranscript(text: String) {
+                            emit(EVENT_OUTPUT, text)
+                        }
 
-                            override fun onError(message: String) {
-                                emit(EVENT_ERROR, message)
-                                stopVoiceSession(message)
-                            }
-                        },
-                        modelName
-                    )
-                    liveSession = session
-                    if (isRunning) session.start(token) else session.stop()
-                } catch (error: Exception) {
-                    emit(EVENT_ERROR, error.message ?: "Impossible de démarrer JARVIS Live.")
-                    stopVoiceSession(error.message ?: "Connexion impossible.")
-                } finally {
-                    starting.set(false)
-                }
+                        override fun onTurnComplete() {
+                            emit(EVENT_TURN, "")
+                        }
+
+                        override fun onError(message: String) {
+                            emit(EVENT_ERROR, message)
+                            handleConnectionLost(message)
+                        }
+                    },
+                    modelName
+                )
+                liveSession = session
+                if (isRunning) session.start(token) else session.stop()
+            } catch (error: Exception) {
+                val message = error.message ?: "Impossible de démarrer JARVIS Live."
+                emit(EVENT_ERROR, message)
+                handleConnectionLost(message)
+            } finally {
+                starting.set(false)
             }
         }
-        return START_NOT_STICKY
+    }
+
+    /** Keep the user's conversation session alive across temporary network/socket failures. */
+    private fun handleConnectionLost(message: String) {
+        if (!isRunning) return
+        liveSession = null
+        reconnectAttempts += 1
+        if (reconnectAttempts > 5) {
+            stopVoiceSession("Connexion impossible après plusieurs essais : $message")
+            return
+        }
+        val delayMs = minOf(15000L, 1000L * (1L shl (reconnectAttempts - 1)))
+        val status = "Connexion interrompue. Nouvelle tentative dans ${delayMs / 1000} s…"
+        emit(EVENT_STATUS, status)
+        updateNotification(status)
+        reconnectHandler.removeCallbacksAndMessages(null)
+        reconnectHandler.postDelayed({
+            if (isRunning && liveSession == null) connectLiveSession()
+        }, delayMs)
     }
 
     private fun buildNotification(message: String = "Tu peux changer d'application."): Notification {
@@ -180,6 +209,7 @@ class VoiceSessionService : Service() {
             return
         }
         isRunning = false
+        reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
         val session = liveSession
         liveSession = null
@@ -192,6 +222,7 @@ class VoiceSessionService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
         try { liveSession?.stop() } catch (_: Exception) { }
         liveSession = null
