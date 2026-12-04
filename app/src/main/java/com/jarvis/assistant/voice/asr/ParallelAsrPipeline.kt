@@ -25,7 +25,7 @@ class ParallelAsrPipeline(
     private val callbackExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val samplesLock = Any()
     private val utterance = ArrayList<Float>(sampleRate * 8)
-    private val capture = PcmAudioCapture(::onAudioFrame, sampleRate)
+    private val capture = PcmAudioCapture(::onAudioFrame, onError = { error -> onError(error.message ?: error.javaClass.simpleName) }, sampleRate = sampleRate)
 
     @Volatile private var closed = false
     private var speechStarted = false
@@ -35,6 +35,11 @@ class ParallelAsrPipeline(
     fun start() {
         check(!closed) { "ASR pipeline is closed." }
         capture.start()
+    }
+
+    /** Pause capture while JARVIS speaks, preventing speaker echo from entering ASR. */
+    fun pause() {
+        if (!closed) capture.stop()
     }
 
     private fun onAudioFrame(frame: ShortArray) {
