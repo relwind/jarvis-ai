@@ -67,7 +67,12 @@ Deno.serve(async (request: Request) => {
 
     const responseText = await googleResponse.text();
     if (!googleResponse.ok) {
-      let diagnostic = responseText.slice(0, 800);\n      try {\n        const parsed = JSON.parse(responseText);\n        diagnostic = parsed?.error?.message ?? parsed?.error?.status ?? diagnostic;\n      } catch { /* Keep the bounded response text for diagnosis. */ }\n      console.error("Gemini token provisioning failed:", googleResponse.status, diagnostic);
+      let diagnostic = responseText.slice(0, 800);
+      try {
+        const parsed = JSON.parse(responseText);
+        diagnostic = parsed?.error?.message ?? parsed?.error?.status ?? diagnostic;
+      } catch { /* Keep the bounded response text for diagnosis. */ }
+      console.error("Gemini token provisioning failed:", googleResponse.status, diagnostic);
       return Response.json({ error: "Google n'a pas pu créer le jeton vocal." }, {
         status: 502,
         headers: corsHeaders,
