@@ -70,7 +70,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var geminiTestButton: Button
     private lateinit var ttsTestButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
-    @Volatile private var liveVoiceSession: GeminiLiveVoiceSession? = null
     private var geminiVerified = false
     @Volatile private var ttsReady = false
     private var ttsStatusMessage = "Voix française en préparation…"
@@ -96,18 +95,46 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 wakeEnabled = false
                 wakeAwaitingCommand = false
                 conversationMode = false
-                liveVoiceSession?.stop()
-                liveVoiceSession = null
                 cancelTurnSilenceTimer()
                 try { textToSpeech?.stop() } catch (_: Exception) { }
-                val current = speechService
-                if (current != null) {
-                    discardCurrentTurn = true
-                    stopDictation(byVoice = false)
-                }
-                wakeButton.text = "COMMENCER À PARLER"
+                wakeButton.isEnabled = true
+                wakeButton.text = "JARVIS\\nDÉMARRER"
                 setOrbState("idle")
-                statusText.text = "Session arrêtée depuis la notification."
+                statusText.text = "Conversation fermée. Le microphone est arrêté."
+            }
+        }
+    }
+    private val voiceEventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != VoiceSessionService.ACTION_EVENT || destroyed) return
+            val type = intent.getStringExtra(VoiceSessionService.EXTRA_TYPE).orEmpty()
+            val message = intent.getStringExtra(VoiceSessionService.EXTRA_MESSAGE).orEmpty()
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                when (type) {
+                    VoiceSessionService.EVENT_STATUS -> {
+                        statusText.text = message
+                        setOrbState(
+                            if (message.contains("écoute", true)) "listening"
+                            else if (message.contains("connexion", true) ||
+                                message.contains("initialisation", true)) "thinking"
+                            else "speaking"
+                        )
+                        if (VoiceSessionService.isRunning) {
+                            wakeButton.isEnabled = true
+                            wakeButton.text = "FERMER LA CONVERSATION"
+                        }
+                    }
+                    VoiceSessionService.EVENT_INPUT -> transcriptText.text = "TOI : $message"
+                    VoiceSessionService.EVENT_OUTPUT -> transcriptText.append("\\nJARVIS : $message")
+                    VoiceSessionService.EVENT_TURN -> setOrbState("listening")
+                    VoiceSessionService.EVENT_ERROR -> {
+                        statusText.text = message
+                        setOrbState("idle")
+                        wakeButton.isEnabled = true
+                        wakeButton.text = "RÉESSAYER JARVIS"
+                    }
+                }
             }
         }
     }
@@ -131,6 +158,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(stopSessionReceiver, stopFilter)
+        }
+        val eventFilter = IntentFilter(VoiceSessionService.ACTION_EVENT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(voiceEventReceiver, eventFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(voiceEventReceiver, eventFilter)
         }
         stopReceiverRegistered = true
         textToSpeech = TextToSpeech(this, this)
@@ -552,16 +586,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun onWakeButtonPressed() {
-        if (liveVoiceSession != null || wakeEnabled) {
-            liveVoiceSession?.stop()
-            liveVoiceSession = null
+        if (VoiceSessionService.isRunning || wakeEnabled) {
+            val stopIntent = Intent(this, VoiceSessionService::class.java)
+                .setAction(VoiceSessionService.ACTION_STOP)
+            startService(stopIntent)
             wakeEnabled = false
             wakeAwaitingCommand = false
             conversationMode = false
-            stopService(Intent(this, VoiceSessionService::class.java))
-            wakeButton.text = "JARVIS\\nDÉMARRER"
-            setOrbState("idle")
-            statusText.text = "Conversation fermée. Le microphone est arrêté."
+            wakeButton.isEnabled = false
+            statusText.text = "Fermeture de la conversation…"
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -577,85 +610,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         wakeButton.isEnabled = false
         wakeButton.text = "CONNEXION…"
         setOrbState("thinking")
-        statusText.text = "Connexion sécurisée à JARVIS Live…"
+        statusText.text = "Démarrage de la session vocale en arrière-plan…"
         val serviceIntent = Intent(this, VoiceSessionService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
-        else startService(serviceIntent)
-
-        liveConnectionExecutor.execute {
-            try {
-                val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
-                runOnUiThread {
-                    if (destroyed || !wakeEnabled) return@runOnUiThread
-                    val session = GeminiLiveVoiceSession(
-                        this,
-                        object : GeminiLiveVoiceSession.Listener {
-                            override fun onStatus(message: String) {
-                                runOnUiThread {
-                                    if (!destroyed) {
-                                        statusText.text = message
-                                        setOrbState(
-                                            if (message.contains("écoute", true)) "listening"
-                                            else if (message.contains("connexion", true) ||
-                                                message.contains("initialisation", true)) "thinking"
-                                            else "speaking"
-                                        )
-                                    }
-                                }
-                            }
-                            override fun onInputTranscript(text: String) {
-                                runOnUiThread {
-                                    if (!destroyed) {
-                                        transcriptText.text = "TOI : $text"
-                                        if (isSleepCommand(text)) {
-                                            onWakeButtonPressed()
-                                        }
-                                    }
-                                }
-                            }
-                            override fun onOutputTranscript(text: String) {
-                                runOnUiThread {
-                                    if (!destroyed) transcriptText.append("\\nJARVIS : $text")
-                                }
-                            }
-                            override fun onTurnComplete() {
-                                runOnUiThread { if (!destroyed) setOrbState("listening") }
-                            }
-                            override fun onError(message: String) {
-                                runOnUiThread {
-                                    if (!destroyed) {
-                                        statusText.text = message
-                                        setOrbState("idle")
-                                        wakeButton.isEnabled = true
-                                        wakeButton.text = "RÉESSAYER JARVIS"
-                                        wakeEnabled = false
-                                        conversationMode = false
-                                        liveVoiceSession = null
-                                        stopService(Intent(this@MainActivity, VoiceSessionService::class.java))
-                                    }
-                                }
-                            }
-                        },
-                        modelName
-                    )
-                    liveVoiceSession = session
-                    wakeButton.isEnabled = true
-                    wakeButton.text = "FERMER LA CONVERSATION"
-                    session.start(token)
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    if (!destroyed) {
-                        wakeEnabled = false
-                        conversationMode = false
-                        wakeButton.isEnabled = true
-                        wakeButton.text = "RÉESSAYER JARVIS"
-                        setOrbState("idle")
-                        statusText.text = error.message ?: "Impossible de démarrer JARVIS Live."
-                        stopService(Intent(this, VoiceSessionService::class.java))
-                    }
-                }
-            }
+            .setAction(VoiceSessionService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+        } catch (error: Exception) {
+            wakeEnabled = false
+            conversationMode = false
+            wakeButton.isEnabled = true
+            wakeButton.text = "RÉESSAYER JARVIS"
+            setOrbState("idle")
+            statusText.text = error.message ?: "Impossible de démarrer le service vocal."
         }
     }
 
@@ -1335,22 +1302,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { recognizer?.close() } catch (_: Exception) { }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (VoiceSessionService.isRunning) {
+            wakeEnabled = true
+            conversationMode = true
+            wakeButton.isEnabled = true
+            wakeButton.text = "FERMER LA CONVERSATION"
+            statusText.text = "La conversation JARVIS continue en arrière-plan."
+            setOrbState("listening")
+        }
+    }
+
     override fun onPause() {
-        // Ne pas arrêter la session lorsque l'utilisateur change d'application.
+        // La session vocale appartient au service, pas à l'écran.
         super.onPause()
     }
 
     override fun onDestroy() {
         destroyed = true
-        liveVoiceSession?.stop()
-        liveVoiceSession = null
         if (stopReceiverRegistered) {
             try { unregisterReceiver(stopSessionReceiver) } catch (_: IllegalArgumentException) { }
+            try { unregisterReceiver(voiceEventReceiver) } catch (_: IllegalArgumentException) { }
             stopReceiverRegistered = false
         }
         orbAnimator?.cancel()
         orbAnimator = null
-        stopService(Intent(this, VoiceSessionService::class.java))
         conversationMode = false
         voiceRestartAttempts = 0
         cancelTurnSilenceTimer()
@@ -1361,7 +1338,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { service?.cancel() } catch (_: Exception) { }
         releaseSpeechResources(service)
         worker.shutdownNow()
-        liveConnectionExecutor.shutdownNow()
         audioStopExecutor.shutdownNow()
         try { model?.close() } catch (_: Exception) { }
         model = null
