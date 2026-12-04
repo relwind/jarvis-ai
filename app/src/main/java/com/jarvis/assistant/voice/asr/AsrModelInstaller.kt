@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.StatFs
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -32,6 +33,7 @@ object AsrModelInstaller {
 
     private const val SHERPA_REVISION = "3db9565d9633758d6b87b9a7b3dc09ebfb6b2c73"
     private const val WHISPER_REVISION = "fb5ed9369c26eaf08392504d8446da431e0fffb9"
+    private const val MAX_ATTEMPTS = 3
 
     private val files = listOf(
         ModelFile(
@@ -90,54 +92,97 @@ object AsrModelInstaller {
                 return@forEachIndexed
             }
 
-            onStatus("Téléchargement ${index + 1}/${files.size} : ${item.name}")
             val temporary = File(destination.parentFile, destination.name + ".part")
-            val connection = (URL(item.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 25_000
-                readTimeout = 90_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "JARVIS-Android/0.3")
-            }
-            try {
-                connection.connect()
-                check(connection.responseCode in 200..299) {
-                    "Téléchargement impossible pour ${item.name} (HTTP ${connection.responseCode})."
-                }
-                val totalBytes = connection.contentLengthLong
-                val startedAt = System.nanoTime()
-                var downloadedBytes = 0L
-                connection.inputStream.use { input ->
-                    FileOutputStream(temporary).use { output ->
-                        val buffer = ByteArray(256 * 1024)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                            downloadedBytes += count
-                            val elapsedSeconds = ((System.nanoTime() - startedAt) / 1_000_000_000.0).coerceAtLeast(0.1)
-                            val speed = (downloadedBytes / elapsedSeconds).toLong()
-                            onProgress(AsrDownloadProgress(
-                                fileName = item.name,
-                                fileIndex = index + 1,
-                                fileCount = files.size,
-                                downloadedBytes = downloadedBytes,
-                                totalBytes = totalBytes,
-                                bytesPerSecond = speed,
-                            ))
-                        }
-                        output.fd.sync()
+            var completed = false
+            var lastFailure: Exception? = null
+
+            for (attempt in 1..MAX_ATTEMPTS) {
+                var connection: HttpURLConnection? = null
+                try {
+                    val existingBytes = if (temporary.isFile) temporary.length() else 0L
+                    onStatus(
+                        if (existingBytes > 0L)
+                            "Reprise ${index + 1}/${files.size} : ${item.name} (${attempt}/$MAX_ATTEMPTS)"
+                        else
+                            "Téléchargement ${index + 1}/${files.size} : ${item.name} (${attempt}/$MAX_ATTEMPTS)"
+                    )
+
+                    connection = (URL(item.url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 25_000
+                        readTimeout = 90_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "JARVIS-Android/0.4")
+                        if (existingBytes > 0L) setRequestProperty("Range", "bytes=$existingBytes-")
                     }
+                    connection.connect()
+                    val response = connection.responseCode
+                    check(response == HttpURLConnection.HTTP_OK || response == HttpURLConnection.HTTP_PARTIAL) {
+                        "Serveur indisponible pour ${item.name} (HTTP $response)."
+                    }
+
+                    // Some servers ignore Range and return the whole file (200): restart cleanly.
+                    val append = response == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
+                    if (existingBytes > 0L && !append) temporary.delete()
+                    val initialBytes = if (append) existingBytes else 0L
+                    val responseLength = connection.contentLengthLong
+                    val rangeTotal = connection.getHeaderField("Content-Range")
+                        ?.substringAfterLast('/')?.toLongOrNull()
+                    val totalBytes = rangeTotal ?: if (responseLength > 0L) initialBytes + responseLength else -1L
+                    val startedAt = System.nanoTime()
+                    var downloadedBytes = initialBytes
+
+                    connection.inputStream.use { input ->
+                        FileOutputStream(temporary, append).use { output ->
+                            val buffer = ByteArray(128 * 1024)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                downloadedBytes += count
+                                val elapsedSeconds = ((System.nanoTime() - startedAt) / 1_000_000_000.0).coerceAtLeast(0.1)
+                                val speed = ((downloadedBytes - initialBytes) / elapsedSeconds).toLong()
+                                onProgress(AsrDownloadProgress(
+                                    fileName = item.name,
+                                    fileIndex = index + 1,
+                                    fileCount = files.size,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = totalBytes,
+                                    bytesPerSecond = speed,
+                                ))
+                            }
+                            output.fd.sync()
+                        }
+                    }
+
+                    val actualBytes = temporary.length()
+                    check(actualBytes >= item.minimumBytes) {
+                        "Le serveur a interrompu ${item.name} ($actualBytes octets). Nouvelle tentative."
+                    }
+                    check(totalBytes <= 0L || actualBytes == totalBytes) {
+                        "Téléchargement partiel de ${item.name} ($actualBytes/$totalBytes octets). Nouvelle tentative."
+                    }
+                    if (destination.exists()) destination.delete()
+                    check(temporary.renameTo(destination)) {
+                        "Impossible de finaliser le fichier ${item.name}."
+                    }
+                    completed = true
+                    break
+                } catch (error: Exception) {
+                    lastFailure = error
+                    onStatus("Échec de ${item.name}, tentative $attempt/$MAX_ATTEMPTS : ${error.message ?: "connexion interrompue"}")
+                    if (attempt < MAX_ATTEMPTS) {
+                        try { Thread.sleep(1200L * attempt) } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw IOException("Installation interrompue.", error)
+                        }
+                    }
+                } finally {
+                    connection?.disconnect()
                 }
-                check(temporary.isFile && temporary.length() >= item.minimumBytes) {
-                    "Fichier incomplet : ${item.name}. Réessaie avec une connexion stable."
-                }
-                if (destination.exists()) destination.delete()
-                check(temporary.renameTo(destination)) {
-                    "Impossible de finaliser le fichier ${item.name}."
-                }
-            } finally {
-                connection.disconnect()
-                if (temporary.exists()) temporary.delete()
+            }
+
+            check(completed) {
+                "Impossible de télécharger ${item.name} après $MAX_ATTEMPTS tentatives. Vérifie la connexion puis relance : le fichier partiel sera repris si le serveur l'autorise. Détail : ${lastFailure?.message ?: "erreur inconnue"}"
             }
         }
         check(isInstalled(context)) { "Vérification finale des modèles vocaux échouée." }
