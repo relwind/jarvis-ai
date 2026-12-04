@@ -6,8 +6,11 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.ActivityManager
 import android.graphics.Color
-import android.content.pm.PackageManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -82,6 +85,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val conversationHandler = Handler(Looper.getMainLooper())
     private var turnSilenceRunnable: Runnable? = null
     private var orbAnimator: ValueAnimator? = null
+    private var stopReceiverRegistered = false
+    private val stopSessionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != VoiceSessionService.ACTION_STOP_SESSION) return
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                wakeEnabled = false
+                wakeAwaitingCommand = false
+                conversationMode = false
+                cancelTurnSilenceTimer()
+                try { textToSpeech?.stop() } catch (_: Exception) { }
+                val current = speechService
+                if (current != null) stopDictation(byVoice = false)
+                wakeButton.text = "COMMENCER À PARLER"
+                setOrbState("idle")
+                statusText.text = "Session arrêtée depuis la notification."
+            }
+        }
+    }
     private var pendingWakeStart = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
@@ -93,6 +115,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val stopFilter = IntentFilter(VoiceSessionService.ACTION_STOP_SESSION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(stopSessionReceiver, stopFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(stopSessionReceiver, stopFilter)
+        }
+        stopReceiverRegistered = true
         textToSpeech = TextToSpeech(this, this)
         geminiEngine = GeminiChatEngine({ GeminiKeyStore.read(this) })
         val density = resources.displayMetrics.density
@@ -1194,6 +1224,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         destroyed = true
+        if (stopReceiverRegistered) {
+            try { unregisterReceiver(stopSessionReceiver) } catch (_: IllegalArgumentException) { }
+            stopReceiverRegistered = false
+        }
+        orbAnimator?.cancel()
+        orbAnimator = null
         stopService(Intent(this, VoiceSessionService::class.java))
         conversationMode = false
         cancelTurnSilenceTimer()
