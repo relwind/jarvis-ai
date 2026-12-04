@@ -17,6 +17,10 @@ import android.os.Handler
 import android.os.Looper
 import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import com.jarvis.assistant.skills.JarvisSkillRegistry
+import com.jarvis.assistant.voice.asr.ParallelAsrPipeline
+import com.jarvis.assistant.voice.asr.SherpaFrenchModelConfig
+import com.jarvis.assistant.voice.asr.SherpaStreamingEngine
+import com.jarvis.assistant.voice.asr.WhisperCppNative
 import org.json.JSONObject
 import org.vosk.LibVosk
 import org.vosk.LogLevel
@@ -83,6 +87,7 @@ class VoiceSessionService : Service() {
     @Volatile private var localTurnBusy = false
     @Volatile private var localTurnSpeech: SpeechService? = null
     private val localAiExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var parallelAsrPipeline: ParallelAsrPipeline? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -323,6 +328,55 @@ class VoiceSessionService : Service() {
 
     private fun startLocalListening() {
         if (!isRunning || !localConversationActive || destroyed || localTurnBusy) return
+
+        // Prefer true dual-engine mode when both offline models are installed.
+        val existingPipeline = parallelAsrPipeline
+        if (existingPipeline != null) {
+            try {
+                existingPipeline.start()
+                emit(EVENT_STATUS, "JARVIS écoute avec Sherpa-ONNX et Whisper.cpp en parallèle.")
+                updateNotification("Écoute locale à deux moteurs.")
+            } catch (error: Exception) {
+                emit(EVENT_ERROR, "Redémarrage de l'écoute double impossible : ${error.message ?: error.javaClass.simpleName}")
+            }
+            return
+        }
+
+        val sherpaDirectory = File(filesDir, "sherpa-fr")
+        val whisperFile = File(filesDir, "whisper-tiny.bin")
+        if (sherpaDirectory.isDirectory && whisperFile.isFile) {
+            try {
+                val sherpa = SherpaStreamingEngine(SherpaFrenchModelConfig.fromDirectory(sherpaDirectory))
+                val whisper = WhisperCppNative(whisperFile)
+                val pipeline = ParallelAsrPipeline(
+                    sherpa = sherpa,
+                    whisper = whisper,
+                    onTranscript = { recognized ->
+                        Handler(Looper.getMainLooper()).post {
+                            if (isRunning && localConversationActive && !destroyed) {
+                                handleLocalUserTurn(null, recognized)
+                            }
+                        }
+                    },
+                    onNeedsRepeat = { reason ->
+                        emit(EVENT_STATUS, "Je n'ai pas bien compris. Répète ta phrase, s'il te plaît. $reason")
+                    },
+                    onError = { message ->
+                        emit(EVENT_ERROR, "Reconnaissance vocale : $message")
+                    },
+                )
+                parallelAsrPipeline = pipeline
+                pipeline.start()
+                emit(EVENT_STATUS, "Deux moteurs vocaux locaux actifs. Tu peux parler naturellement.")
+                updateNotification("Écoute locale Sherpa + Whisper active.")
+                return
+            } catch (error: Exception) {
+                emit(EVENT_ERROR, "Mode double indisponible : ${error.message ?: error.javaClass.simpleName}. Retour temporaire à Vosk.")
+            }
+        } else {
+            emit(EVENT_STATUS, "Modèles Sherpa/Whisper non installés : écoute Vosk temporaire. Le mode double sera activé après installation des deux modèles.")
+        }
+
         try {
             ensureBluetoothAudioRoute()
             val model = wakeModel ?: throw IllegalStateException("Modèle Vosk indisponible.")
@@ -363,9 +417,11 @@ class VoiceSessionService : Service() {
         }
     }
 
-    private fun handleLocalUserTurn(speech: SpeechService, recognized: String) {
-        if (!isRunning || !localConversationActive || destroyed || localTurnSpeech === speech || !starting.compareAndSet(false, true)) return
-        localTurnSpeech = speech
+    private fun handleLocalUserTurn(speech: SpeechService?, recognized: String) {
+        if (!isRunning || !localConversationActive || destroyed ||
+            (speech != null && localTurnSpeech === speech) || !starting.compareAndSet(false, true)) return
+        if (speech != null) localTurnSpeech = speech
+        parallelAsrPipeline?.pause()
         localTurnBusy = true
         val clean = recognized.trim()
         emit(EVENT_INPUT, clean)
@@ -376,7 +432,7 @@ class VoiceSessionService : Service() {
             returnToStandby("D'accord. Je me rendors. Dis « Jarvis, une fois » pour me réveiller.")
             return
         }
-        wakeExecutor.execute { releaseWakeDetectionNow(speech) }
+        if (speech != null) wakeExecutor.execute { releaseWakeDetectionNow(speech) }
         localAiExecutor.execute {
             try {
                 val prompt = buildString {
@@ -535,6 +591,8 @@ class VoiceSessionService : Service() {
         localConversationActive = false
         localTurnBusy = false
         localTurnSpeech = null
+        try { parallelAsrPipeline?.close() } catch (_: Exception) { }
+        parallelAsrPipeline = null
         try { localTts?.stop() } catch (_: Exception) { }
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
@@ -640,6 +698,8 @@ class VoiceSessionService : Service() {
         liveSession = null
         try { session?.stop() } catch (_: Exception) { }
         stopWakeDetection()
+        try { parallelAsrPipeline?.close() } catch (_: Exception) { }
+        parallelAsrPipeline = null
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
         releaseBluetoothAudioRoute()
@@ -659,6 +719,8 @@ class VoiceSessionService : Service() {
         liveSession = null
         localConversationActive = false
         localTurnSpeech = null
+        try { parallelAsrPipeline?.close() } catch (_: Exception) { }
+        parallelAsrPipeline = null
         try { localTts?.stop() } catch (_: Exception) { }
         try { localTts?.shutdown() } catch (_: Exception) { }
         localTts = null
