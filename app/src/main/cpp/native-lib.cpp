@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <algorithm>
 #include <mutex>
 #include <string>
 #include <vector>
