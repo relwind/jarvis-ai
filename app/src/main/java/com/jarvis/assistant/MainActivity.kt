@@ -54,7 +54,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var onlineAiButton: Button
     private lateinit var geminiTestButton: Button
     private lateinit var ttsTestButton: Button
-    private lateinit var picovoiceButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
     private var geminiVerified = false
     @Volatile private var ttsReady = false
@@ -119,14 +118,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "TESTER LA VOIX FRANÇAISE"
             setOnClickListener { testFrenchVoice() }
         }
-        picovoiceButton = Button(this).apply {
-            text = if (PicovoiceKeyStore.read(this@MainActivity).isNullOrBlank()) {
-                "CONFIGURER LA DÉTECTION « JARVIS »"
-            } else {
-                "CLÉ PICOVOICE ENREGISTRÉE — CONFIGURATION"
-            }
-            setOnClickListener { showPicovoiceKeyDialog() }
-        }
         val scroll = ScrollView(this).apply { addView(transcriptText) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -139,7 +130,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(onlineAiButton)
             addView(geminiTestButton)
             addView(ttsTestButton)
-            addView(picovoiceButton)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -461,49 +451,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "Impossible de démarrer le microphone : " +
                 (error.message ?: error.javaClass.simpleName)
         }
-    }
-
-    private fun showPicovoiceKeyDialog() {
-        val field = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = "Colle ici ta clé AccessKey Picovoice"
-            setSingleLine(true)
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 16, 48, 0)
-            addView(TextView(this@MainActivity).apply {
-                text = "La clé sera chiffrée sur ce téléphone. Ne la partage pas dans une conversation et ne l'ajoute pas à GitHub."
-                textSize = 14f
-            })
-            addView(field)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Configurer la détection Jarvis")
-            .setView(content)
-            .setPositiveButton("Enregistrer") { _, _ ->
-                val key = field.text.toString().trim()
-                if (key.isNotBlank()) {
-                    runCatching { PicovoiceKeyStore.save(this, key) }
-                        .onSuccess {
-                            picovoiceButton.text = "CLÉ PICOVOICE ENREGISTRÉE — CONFIGURATION"
-                            statusText.text = "Clé Picovoice protégée sur le téléphone. Le détecteur « Jarvis » sera activé dans l'étape suivante."
-                        }
-                        .onFailure {
-                            statusText.text = "Impossible de protéger la clé Picovoice : " +
-                                (it.message ?: "erreur")
-                        }
-                } else {
-                    statusText.text = "Aucune clé saisie. Rien n'a été modifié."
-                }
-            }
-            .setNeutralButton("Effacer la clé") { _, _ ->
-                PicovoiceKeyStore.clear(this)
-                picovoiceButton.text = "CONFIGURER LA DÉTECTION « JARVIS »"
-                statusText.text = "Clé Picovoice effacée du téléphone."
-            }
-            .setNegativeButton("Annuler", null)
-            .show()
     }
 
     private fun showGeminiKeyDialog() {
