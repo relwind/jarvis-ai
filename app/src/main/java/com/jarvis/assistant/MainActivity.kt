@@ -148,10 +148,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     catalogText.text = if (skills.isEmpty()) {
                         "Connexion réussie. Aucune compétence n'est publiée pour le moment."
                     } else {
-                        val preview = skills.take(8).joinToString("\\n") {
+                        val preview = skills.take(8).joinToString("\n") {
                             "• ${it.name} — ${it.version} (${it.category})"
                         }
-                        "Catalogue synchronisé : ${skills.size} compétence(s).\\n$preview"
+                        "Catalogue synchronisé : ${skills.size} compétence(s).\n$preview"
                     }
                 }
             } catch (error: Exception) {
