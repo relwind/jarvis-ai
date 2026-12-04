@@ -24,10 +24,7 @@ class AiEngineManager(
         }
     }
 
-    /**
-     * Internet d'abord. Si la requête distante échoue, réessaie localement.
-     * Le résultat local n'est jamais présenté comme une réponse distante.
-     */
+    /** Internet d'abord ; en cas d'échec, réessaie avec le moteur local disponible. */
     fun generateAutomatically(prompt: String, onComplete: (Result<String>) -> Unit) {
         val online = connectedEngine
         if (online == null || !online.isAvailable) {
@@ -53,10 +50,4 @@ class AiEngineManager(
     private fun available(engine: ChatEngine, message: String): Result<ChatEngine> =
         if (engine.isAvailable) Result.success(engine)
         else Result.failure(IllegalStateException(message))
-}
-
-enum class AiMode {
-    LOCAL_ONLY,
-    CONNECTED,
-    AUTO_WITH_FALLBACK
 }
