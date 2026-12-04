@@ -22,5 +22,5 @@ interface ChatEngine {
 enum class AiMode {
     LOCAL_ONLY,
     CONNECTED,
-    AUTO_WITH_PERMISSION
+    AUTO_WITH_FALLBACK
 }
