@@ -495,7 +495,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun askGemini(prompt: String) {
         // Les Skills locaux prioritaires s'exécutent sur le téléphone, sans appel réseau.
-        val localSkillAnswer = LocalSkillExecutor.execute(this, prompt)
+        val localSkillAnswer = runCatching { LocalSkillExecutor.execute(this, prompt) }
+            .getOrElse { error -> "Le Skill local a rencontré une erreur : ${error.message ?: "erreur inconnue"}" }
         if (localSkillAnswer != null) {
             transcriptText.text = "TOI :\\n$prompt\\n\\nJARVIS :\\n$localSkillAnswer"
             statusText.text = "Skill local exécuté sur le téléphone."
