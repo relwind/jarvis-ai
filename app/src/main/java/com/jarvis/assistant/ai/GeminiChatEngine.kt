@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ai
 
+import com.jarvis.assistant.skills.JarvisSkillRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -30,6 +31,11 @@ class GeminiChatEngine(
     override val isAvailable: Boolean
         get() = !apiKeyProvider().isNullOrBlank()
 
+    // Mémoire de conversation temporaire : conservée en RAM, jamais envoyée à Supabase.
+    // L'executor étant séquentiel, cette liste n'est modifiée que par un seul thread.
+    private val conversation = ArrayList<Pair<String, String>>()
+    private val maxRememberedTurns = 8
+
     override fun generate(prompt: String, onComplete: (Result<String>) -> Unit) {
         executor.execute {
             val result = runCatching {
@@ -50,22 +56,41 @@ class GeminiChatEngine(
                 }
 
                 try {
+                    val isConnectionTest = prompt.contains("JARVIS_OK", ignoreCase = true)
+                    val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
+                    val systemPrompt =
+                        "Tu es JARVIS, un assistant personnel francophone. " +
+                        "Réponds clairement, naturellement et utilement en français. " +
+                        "Adapte la longueur de ta réponse à la demande. " +
+                        "Ne prétends jamais avoir effectué une action que tu n'as pas faite. " +
+                        "Tu n'as pas accès au Web ni aux fonctions du téléphone sauf si une fonction " +
+                        "réelle te les fournit. Si une information te manque, dis-le clairement.\n\n" +
+                        "COMPÉTENCES ACTIVÉES :\n" + skillInstructions
+
+                    val contents = JSONArray()
+                    if (!isConnectionTest) {
+                        conversation.forEach { (role, text) ->
+                            contents.put(
+                                JSONObject()
+                                    .put("role", role)
+                                    .put("parts", JSONArray().put(JSONObject().put("text", text)))
+                            )
+                        }
+                    }
+                    contents.put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                    )
+
                     val request = JSONObject()
                         .put("systemInstruction", JSONObject().put(
-                            "parts", JSONArray().put(JSONObject().put(
-                                "text", "Tu es JARVIS, un assistant personnel francophone. " +
-                                    "Réponds clairement, naturellement et utilement en français. " +
-                                    "Ne prétends jamais avoir effectué une action que tu n'as pas faite."
-                            ))
+                            "parts", JSONArray().put(JSONObject().put("text", systemPrompt))
                         ))
-                        .put("contents", JSONArray().put(
-                            JSONObject()
-                                .put("role", "user")
-                                .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                        ))
+                        .put("contents", contents)
                         .put("generationConfig", JSONObject()
                             .put("temperature", 0.7)
-                            .put("maxOutputTokens", 700))
+                            .put("maxOutputTokens", 900))
 
                     OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use {
                         it.write(request.toString())
@@ -101,8 +126,17 @@ class GeminiChatEngine(
                             }
                         }
                     }.trim()
-                    answer.takeIf { it.isNotEmpty() }
+                    val finalAnswer = answer.takeIf { it.isNotEmpty() }
                         ?: throw IllegalStateException("Gemini a retourné un texte vide.")
+
+                    if (!isConnectionTest) {
+                        conversation.add("user" to prompt)
+                        conversation.add("model" to finalAnswer)
+                        while (conversation.size > maxRememberedTurns * 2) {
+                            conversation.removeAt(0)
+                        }
+                    }
+                    finalAnswer
                 } finally {
                     connection.disconnect()
                 }
@@ -112,6 +146,7 @@ class GeminiChatEngine(
     }
 
     override fun close() {
+        conversation.clear()
         executor.shutdownNow()
     }
 }
