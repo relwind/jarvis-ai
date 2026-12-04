@@ -1,11 +1,10 @@
 package com.jarvis.assistant
 
+import java.io.File
+
 /**
- * Pont minimal vers llama.cpp.
- *
- * Cette première étape vérifie que la bibliothèque native est bien chargée.
- * Le chargement du modèle GGUF et la génération seront ajoutés après validation
- * de la compilation sur Android.
+ * Moteur llama.cpp local. Le modèle GGUF reste dans le stockage privé de JARVIS.
+ * Les appels de chargement et de génération doivent être faits hors du thread UI.
  */
 object LocalLlamaNative {
     private val loadError: String?
@@ -14,20 +13,46 @@ object LocalLlamaNative {
         loadError = try {
             System.loadLibrary("jarvis_llama_jni")
             null
-        } catch (error: UnsatisfiedLinkError) {
+        } catch (error: Throwable) {
             error.message ?: "Bibliothèque native indisponible"
-        } catch (error: Exception) {
-            error.message ?: error.javaClass.simpleName
         }
     }
 
-    @JvmStatic
-    external fun nativeVersion(): String
+    @JvmStatic external fun nativeVersion(): String
+    @JvmStatic private external fun nativeLoadModel(path: String): String?
+    @JvmStatic private external fun nativeGenerate(prompt: String, maxTokens: Int): String
+    @JvmStatic private external fun nativeIsModelLoaded(): Boolean
+
+    @Synchronized
+    fun loadModel(file: File): Result<Unit> {
+        if (loadError != null) return Result.failure(IllegalStateException(loadError))
+        if (!file.isFile || file.length() < 10L * 1024L * 1024L) {
+            return Result.failure(IllegalArgumentException("Le fichier GGUF est absent ou trop petit."))
+        }
+        return try {
+            val error = nativeLoadModel(file.absolutePath)
+            if (error == null && nativeIsModelLoaded()) Result.success(Unit)
+            else Result.failure(IllegalStateException(error ?: "Le modèle n'a pas été chargé."))
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
+
+    @Synchronized
+    fun generate(prompt: String, maxTokens: Int = 220): String {
+        check(loadError == null) { loadError ?: "Moteur natif indisponible" }
+        check(nativeIsModelLoaded()) { "Aucun modèle GGUF n'est installé." }
+        return nativeGenerate(prompt, maxTokens).trim()
+    }
+
+    fun isModelLoaded(): Boolean = loadError == null && runCatching { nativeIsModelLoaded() }.getOrDefault(false)
 
     fun status(): String {
         if (loadError != null) return "Indisponible : $loadError"
         return try {
-            "Bibliothèque llama.cpp chargée (${nativeVersion()}) — modèle local non installé et génération non activée."
+            val version = nativeVersion()
+            if (isModelLoaded()) "Modèle GGUF chargé — llama.cpp $version"
+            else "Moteur llama.cpp $version prêt — aucun modèle GGUF installé."
         } catch (error: Throwable) {
             "Erreur d'initialisation : ${error.message ?: error.javaClass.simpleName}"
         }
