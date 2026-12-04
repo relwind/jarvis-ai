@@ -17,7 +17,7 @@ class ParallelAsrPipeline(
     private val onNeedsRepeat: (String) -> Unit,
     private val onError: (String) -> Unit,
     private val sampleRate: Int = 16_000,
-    private val speechRmsThreshold: Float = 0.012f,
+    private val speechRmsThreshold: Float = 0.006f,
     private val silenceMs: Int = 850,
 ) : Closeable {
     private val sherpaExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -30,7 +30,6 @@ class ParallelAsrPipeline(
     @Volatile private var closed = false
     private var speechStarted = false
     private var silenceSamples = 0
-    private var utteranceNumber = 0L
 
     fun start() {
         check(!closed) { "ASR pipeline is closed." }
@@ -97,7 +96,9 @@ class ParallelAsrPipeline(
 
     private fun finalizeUtterance(audio: FloatArray) {
         if (audio.isEmpty() || closed) return
-        val id = ++utteranceNumber
+        // Stop capture while both engines finish this utterance; this prevents
+        // the next phrase from being mixed into a pending Whisper transcription.
+        capture.stop()
 
         // The Sherpa finish task is queued after all frames already submitted.
         val sherpaResult = CompletableFuture.supplyAsync({
@@ -115,11 +116,13 @@ class ParallelAsrPipeline(
             val fused = TranscriptFusion.combine(s, w)
             if (fused.needsRepeat || fused.text.isNullOrBlank()) {
                 onNeedsRepeat(fused.reason)
+                if (!closed) start()
             } else {
                 onTranscript(fused.text)
             }
         }, callbackExecutor).exceptionally { error ->
             onError("Reconnaissance vocale : ${error.cause?.message ?: error.message ?: "erreur inconnue"}")
+            if (!closed) runCatching { start() }
             null
         }
     }
