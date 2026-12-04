@@ -32,6 +32,7 @@ import org.json.JSONObject
 import com.jarvis.assistant.ai.GeminiChatEngine
 import com.jarvis.assistant.skills.JarvisSkillRegistry
 import com.jarvis.assistant.skills.LocalSkillExecutor
+import com.jarvis.assistant.voice.asr.AsrModelInstaller
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
@@ -72,6 +73,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var onlineAiButton: Button
     private lateinit var geminiTestButton: Button
     private lateinit var localModelButton: Button
+    private lateinit var asrModelsButton: Button
     private lateinit var ttsTestButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
     private var geminiVerified = false
@@ -283,6 +285,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             actionButton(this)
             setOnClickListener { chooseLocalModelFile() }
         }
+        asrModelsButton = Button(this).apply {
+            text = if (AsrModelInstaller.isInstalled(this@MainActivity)) "MOTEURS VOCAUX INSTALLÉS — RÉINSTALLER"
+                else "INSTALLER SHERPA + WHISPER (≈ 200 Mo)"
+            actionButton(this)
+            setOnClickListener { confirmAsrModelInstall() }
+        }
         ttsTestButton = Button(this).apply {
             text = "Tester la voix française"
             actionButton(this)
@@ -337,6 +345,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     setPadding(dp(18), dp(8), dp(18), dp(18))
                     addView(sectionTitle("CERVEAU ET CONNEXION"))
                     addView(localModelButton)
+                    addGap(this, 8)
+                    addView(asrModelsButton)
                     addGap(this, 8)
                     addView(onlineAiButton)
                     addGap(this, 8)
@@ -400,6 +410,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             addView(sectionTitle("CERVEAU ET CONNEXION"))
             addView(localModelButton)
+            addGap(this, 8)
+            addView(asrModelsButton)
             addGap(this, 8)
             addView(onlineAiButton)
             addGap(this, 8)
@@ -559,6 +571,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setNegativeButton("Fermer", null)
             .show()
     }
+    private fun confirmAsrModelInstall() {
+        AlertDialog.Builder(this)
+            .setTitle("Installer les deux moteurs vocaux ?")
+            .setMessage(
+                "JARVIS va télécharger environ 200 Mo : le modèle français Sherpa-ONNX et le modèle Whisper tiny. " +
+                    "Ils fonctionneront ensuite hors ligne. Utilise de préférence le Wi-Fi et garde au moins 260 Mo libres."
+            )
+            .setPositiveButton("Télécharger et installer") { _, _ -> installAsrModels() }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun installAsrModels() {
+        asrModelsButton.isEnabled = false
+        asrModelsButton.text = "INSTALLATION DES MOTEURS VOCAUX…"
+        statusText.text = "Préparation du téléchargement des modèles français. Garde JARVIS ouvert."
+        localAiWorker.execute {
+            val result = runCatching {
+                AsrModelInstaller.install(this@MainActivity) { message ->
+                    runOnUiThread {
+                        if (!destroyed) statusText.text = message
+                    }
+                }
+            }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                asrModelsButton.isEnabled = true
+                asrModelsButton.text = if (result.isSuccess) {
+                    "SHERPA + WHISPER INSTALLÉS — VÉRIFIER"
+                } else {
+                    "RÉESSAYER L'INSTALLATION DES MOTEURS"
+                }
+                statusText.text = if (result.isSuccess) {
+                    "Les deux modèles sont installés. La prochaine conversation locale utilisera Sherpa et Whisper ensemble."
+                } else {
+                    "Installation incomplète : ${result.exceptionOrNull()?.message ?: "erreur inconnue"}"
+                }
+                deviceInfoText.text = buildDeviceDiagnostics()
+            }
+        }
+    }
+
     private fun chooseLocalModelFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
