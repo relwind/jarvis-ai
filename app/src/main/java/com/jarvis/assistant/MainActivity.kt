@@ -48,8 +48,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var catalogText: TextView
     private var model: Model? = null
     private var speechService: SpeechService? = null
+    private var activeRecognizer: Recognizer? = null
     private var textToSpeech: TextToSpeech? = null
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
+    private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val transcript = StringBuilder()
     @Volatile private var destroyed = false
     private var finishPhraseDetected = false
@@ -286,6 +289,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             stopRequested = false
             transcriptText.text = ""
             val recognizer = Recognizer(model, SAMPLE_RATE)
+            activeRecognizer = recognizer
             val service = SpeechService(recognizer, SAMPLE_RATE)
             speechService = service
             dictationButton.text = "ARRÊTER LA DICTÉE"
@@ -318,8 +322,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
                         if (finalText.isNotBlank() && !isFinishCommand(finalText)) appendTranscript(finalText)
-                        speechService?.shutdown()
-                        speechService = null
+                        releaseSpeechResources(service)
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
@@ -340,8 +343,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onError(exception: Exception?) {
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
-                        speechService?.shutdown()
-                        speechService = null
+                        releaseSpeechResources(service)
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
@@ -354,8 +356,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (!destroyed) {
                             statusText.text = "Le moteur vocal a interrompu l'écoute. Tu peux recommencer."
-                            speechService?.shutdown()
-                            speechService = null
+                            releaseSpeechResources(service)
                             stopRequested = false
                             dictationButton.text = "RECOMMENCER LA DICTÉE"
                             dictationButton.isEnabled = true
@@ -364,7 +365,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             })
         } catch (error: Exception) {
-            speechService = null
+            releaseSpeechResources()
             dictationButton.text = "RECOMMENCER LA DICTÉE"
             dictationButton.isEnabled = true
             statusText.text = "Impossible de démarrer le microphone : " +
@@ -430,14 +431,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         // stop() attend la fin du thread audio : on ne bloque donc pas l'écran.
         // On conserve le service jusqu'à onFinalResult pour ne pas perdre les derniers mots.
-        worker.execute {
+        audioStopExecutor.execute {
             try {
                 service.stop()
             } catch (error: Exception) {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
-                    service.shutdown()
-                    if (speechService === service) speechService = null
+                    releaseSpeechResources(service)
                     stopRequested = false
                     dictationButton.isEnabled = true
                     dictationButton.text = "RECOMMENCER LA DICTÉE"
@@ -467,12 +467,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) textToSpeech?.language = Locale.FRENCH
     }
 
+    /** Ferme ensemble le flux audio et le recognizer natif qui lui appartient. */
+    private fun releaseSpeechResources(expectedService: SpeechService? = null) {
+        val currentService = speechService
+        if (expectedService != null && currentService !== expectedService) return
+
+        // Détacher d'abord les références évite qu'un ancien callback ferme une nouvelle session.
+        speechService = null
+        val recognizer = activeRecognizer
+        activeRecognizer = null
+
+        try { currentService?.shutdown() } catch (_: Exception) { }
+        try { recognizer?.close() } catch (_: Exception) { }
+    }
+
     override fun onDestroy() {
         destroyed = true
-        speechService?.cancel()
-        speechService?.shutdown()
-        speechService = null
+        val service = speechService
+        try { service?.cancel() } catch (_: Exception) { }
+        releaseSpeechResources(service)
         worker.shutdownNow()
+        audioStopExecutor.shutdownNow()
+        try { model?.close() } catch (_: Exception) { }
+        model = null
         textToSpeech?.shutdown()
         super.onDestroy()
     }
