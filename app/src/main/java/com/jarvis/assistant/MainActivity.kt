@@ -1316,14 +1316,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "JARVIS réfléchit sur le téléphone… Skills disponibles : " + activeSkills
             localAiWorker.execute {
                 val result = runCatching {
+                    val searchContext = com.jarvis.assistant.skills.IntelligentSearchSkill.searchIfRequested(prompt)
                     val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
                     val localPrompt = buildString {
                         append("Instructions des compétences pertinentes :\n")
                         append(skillInstructions)
+                        if (searchContext != null) {
+                            append("\n\nRÉSULTATS WEB :\n")
+                            append(searchContext)
+                            append("\nCompare les sources et indique les limites. Ne prétends pas avoir vérifié les pages complètes.\n")
+                        }
                         append("\n\nDemande de l'utilisateur :\n")
                         append(prompt)
                     }
-                    LocalLlamaNative.generate(localPrompt, 220)
+                    LocalLlamaNative.generate(localPrompt, if (searchContext != null) 420 else 220)
                 }
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
