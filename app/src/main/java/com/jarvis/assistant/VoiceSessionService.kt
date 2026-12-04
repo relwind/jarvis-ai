@@ -88,6 +88,8 @@ class VoiceSessionService : Service() {
     @Volatile private var localTurnSpeech: SpeechService? = null
     private val localAiExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var parallelAsrPipeline: ParallelAsrPipeline? = null
+    @Volatile private var parallelAsrStarting = false
+    @Volatile private var parallelAsrUnavailable = false
 
     override fun onCreate() {
         super.onCreate()
@@ -329,7 +331,6 @@ class VoiceSessionService : Service() {
     private fun startLocalListening() {
         if (!isRunning || !localConversationActive || destroyed || localTurnBusy) return
 
-        // Prefer true dual-engine mode when both offline models are installed.
         val existingPipeline = parallelAsrPipeline
         if (existingPipeline != null) {
             try {
@@ -344,37 +345,64 @@ class VoiceSessionService : Service() {
 
         val sherpaDirectory = File(filesDir, "sherpa-fr")
         val whisperFile = File(filesDir, "whisper-tiny.bin")
-        if (sherpaDirectory.isDirectory && whisperFile.isFile) {
-            try {
-                val sherpa = SherpaStreamingEngine(SherpaFrenchModelConfig.fromDirectory(sherpaDirectory))
-                val whisper = WhisperCppNative(whisperFile)
-                val pipeline = ParallelAsrPipeline(
-                    sherpa = sherpa,
-                    whisper = whisper,
-                    onTranscript = { recognized ->
-                        Handler(Looper.getMainLooper()).post {
-                            if (isRunning && localConversationActive && !destroyed) {
-                                handleLocalUserTurn(null, recognized)
+        if (!parallelAsrUnavailable && sherpaDirectory.isDirectory && whisperFile.isFile) {
+            if (parallelAsrStarting) return
+            parallelAsrStarting = true
+            emit(EVENT_STATUS, "Préparation des deux moteurs vocaux hors ligne…")
+            localAiExecutor.execute {
+                var sherpa: SherpaStreamingEngine? = null
+                try {
+                    sherpa = SherpaStreamingEngine(SherpaFrenchModelConfig.fromDirectory(sherpaDirectory))
+                    val whisper = WhisperCppNative(whisperFile)
+                    val pipeline = ParallelAsrPipeline(
+                        sherpa = sherpa,
+                        whisper = whisper,
+                        onTranscript = { recognized ->
+                            Handler(Looper.getMainLooper()).post {
+                                if (isRunning && localConversationActive && !destroyed) {
+                                    handleLocalUserTurn(null, recognized)
+                                }
                             }
+                        },
+                        onNeedsRepeat = { reason ->
+                            emit(EVENT_STATUS, "Je n'ai pas bien compris. Répète ta phrase, s'il te plaît. $reason")
+                        },
+                        onError = { message ->
+                            emit(EVENT_ERROR, "Reconnaissance vocale : $message")
+                        },
+                    )
+                    Handler(Looper.getMainLooper()).post {
+                        parallelAsrStarting = false
+                        if (!isRunning || !localConversationActive || destroyed) {
+                            pipeline.close()
+                            return@post
                         }
-                    },
-                    onNeedsRepeat = { reason ->
-                        emit(EVENT_STATUS, "Je n'ai pas bien compris. Répète ta phrase, s'il te plaît. $reason")
-                    },
-                    onError = { message ->
-                        emit(EVENT_ERROR, "Reconnaissance vocale : $message")
-                    },
-                )
-                parallelAsrPipeline = pipeline
-                pipeline.start()
-                emit(EVENT_STATUS, "Deux moteurs vocaux locaux actifs. Tu peux parler naturellement.")
-                updateNotification("Écoute locale Sherpa + Whisper active.")
-                return
-            } catch (error: Exception) {
-                emit(EVENT_ERROR, "Mode double indisponible : ${error.message ?: error.javaClass.simpleName}. Retour temporaire à Vosk.")
+                        parallelAsrPipeline = pipeline
+                        try {
+                            pipeline.start()
+                            emit(EVENT_STATUS, "Deux moteurs vocaux locaux actifs. Tu peux parler naturellement.")
+                            updateNotification("Écoute locale Sherpa + Whisper active.")
+                        } catch (error: Exception) {
+                            parallelAsrPipeline = null
+                            parallelAsrUnavailable = true
+                            pipeline.close()
+                            emit(EVENT_ERROR, "Démarrage du mode double impossible : ${error.message ?: error.javaClass.simpleName}. Retour temporaire à Vosk.")
+                            startLocalListening()
+                        }
+                    }
+                } catch (error: Exception) {
+                    try { sherpa?.close() } catch (_: Exception) { }
+                    Handler(Looper.getMainLooper()).post {
+                        parallelAsrStarting = false
+                        parallelAsrUnavailable = true
+                        emit(EVENT_ERROR, "Mode double indisponible : ${error.message ?: error.javaClass.simpleName}. Retour temporaire à Vosk.")
+                        if (isRunning && localConversationActive && !destroyed) startLocalListening()
+                    }
+                }
             }
-        } else {
-            emit(EVENT_STATUS, "Modèles Sherpa/Whisper non installés : écoute Vosk temporaire. Le mode double sera activé après installation des deux modèles.")
+            return
+        } else if (!sherpaDirectory.isDirectory || !whisperFile.isFile) {
+            emit(EVENT_STATUS, "Modèles Sherpa/Whisper non installés : écoute Vosk temporaire. Installe les deux modèles dans les paramètres pour activer le mode double.")
         }
 
         try {
