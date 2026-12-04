@@ -67,7 +67,15 @@ class VoiceSessionService : Service() {
             return START_NOT_STICKY
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
         isRunning = true
         try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) { }
         if (starting.compareAndSet(false, true) && liveSession == null) {
