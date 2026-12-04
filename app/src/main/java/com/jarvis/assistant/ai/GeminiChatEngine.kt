@@ -69,6 +69,13 @@ class GeminiChatEngine(
                             "réelle te les fournit. Si une information te manque, dis-le clairement.\n\n" +
                             "COMPÉTENCES ACTIVÉES :\n" + skillInstructions
 
+                    val searchContext = if (isConnectionTest) null else
+                        com.jarvis.assistant.skills.IntelligentSearchSkill.searchIfRequested(prompt)
+                    val userPrompt = if (searchContext == null) prompt else {
+                        prompt + "\n\nRÉSULTATS DE RECHERCHE WEB (titres et extraits, pas vérification intégrale des pages) :\n" +
+                            searchContext + "\nCompare les sources, cite les liens fournis et signale clairement les limites. " +
+                            "Ne prétends pas avoir lu les pages complètes."
+                    }
                     val contents = JSONArray()
                     if (!isConnectionTest) {
                         conversation.forEach { (role, text) ->
@@ -82,7 +89,7 @@ class GeminiChatEngine(
                     contents.put(
                         JSONObject()
                             .put("role", "user")
-                            .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                            .put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
                     )
 
                     val request = JSONObject()
