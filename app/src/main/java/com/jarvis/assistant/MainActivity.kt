@@ -441,6 +441,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             wakeAwaitingCommand = false
             conversationMode = false
             cancelTurnSilenceTimer()
+            stopService(Intent(this, VoiceSessionService::class.java))
             wakeButton.text = "COMMENCER À PARLER"
             statusText.text = "Conversation fermée. Le microphone est arrêté."
             val current = speechService
@@ -596,7 +597,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             wakeEnabled = false
                             wakeAwaitingCommand = false
                             cancelTurnSilenceTimer()
-                            statusText.text = "Conversation terminée. Dis « Hey Jarvis » pour me rappeler."
+                            stopService(Intent(this@MainActivity, VoiceSessionService::class.java))
+                            statusText.text = "Conversation terminée."
                             stopDictation(byVoice = true)
                         } else if (conversationMode) {
                             scheduleConversationTurnEnd()
@@ -1106,6 +1108,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         destroyed = true
+        stopService(Intent(this, VoiceSessionService::class.java))
         conversationMode = false
         cancelTurnSilenceTimer()
         val service = speechService
