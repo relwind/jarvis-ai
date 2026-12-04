@@ -120,7 +120,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }
 
         wakeButton = Button(this).apply {
-            text = "JARVIS\\nACTIVER LA VEILLE"
+            text = "JARVIS\\nCOMMENCER À PARLER"
             textSize = 17f
             setTextColor(Color.WHITE)
             isAllCaps = false
@@ -433,14 +433,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun onWakeButtonPressed() {
+        // Une seule activation ouvre une vraie session de conversation.
+        // Aucun mot-clé « Hey Jarvis » n'est ensuite nécessaire entre les échanges.
         if (wakeEnabled) {
             wakeEnabled = false
             wakeAwaitingCommand = false
             conversationMode = false
             cancelTurnSilenceTimer()
-            wakeButton.text = "ACTIVER « HEY JARVIS »"
-            statusText.text = "Détection du mot-clé désactivée."
-            audioStopExecutor.execute { wakeDetector?.stop() }
+            wakeButton.text = "COMMENCER À PARLER"
+            statusText.text = "Conversation fermée. Le microphone est arrêté."
+            val current = speechService
+            if (current != null) stopDictation(byVoice = false)
+            audioStopExecutor.execute { try { wakeDetector?.stop() } catch (_: Exception) { } }
             return
         }
         if (model == null || !ttsReady) {
@@ -452,7 +456,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
             return
         }
-        startWakeDetection()
+        wakeEnabled = true
+        wakeAwaitingCommand = true
+        conversationMode = true
+        wakeButton.text = "FERMER LA CONVERSATION"
+        statusText.text = "Conversation active. Parle naturellement, je t'écoute."
+        startDictation()
     }
 
     private fun startWakeDetection() {
@@ -467,7 +476,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             wakeEnabled = true
             wakeAwaitingCommand = false
-            wakeButton.text = "DÉSACTIVER « HEY JARVIS »"
+            wakeButton.text = "FERMER LA CONVERSATION"
             statusText.text = "En veille locale : prononce « Hey Jarvis »."
             wakeDetector?.start {
                 if (!wakeEnabled || wakeAwaitingCommand || speechService != null) return@start
@@ -564,7 +573,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onPartialResult(hypothesis: String?) {
                     val text = extractText(hypothesis, "partial")
                     if (text.isNotBlank()) runOnUiThread {
-                        if (!destroyed) showTranscript(text)
+                        if (!destroyed) {
+                            cancelTurnSilenceTimer()
+                            showTranscript(text)
+                        }
                     }
                 }
 
@@ -1086,7 +1098,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             conversationMode = false
             cancelTurnSilenceTimer()
             audioStopExecutor.execute { wakeDetector?.stop() }
-            if (::wakeButton.isInitialized) wakeButton.text = "ACTIVER « HEY JARVIS »"
+            if (::wakeButton.isInitialized) wakeButton.text = "COMMENCER À PARLER"
             if (::statusText.isInitialized) statusText.text = "Veille arrêtée car JARVIS passe en arrière-plan. L'écoute permanente viendra avec le service dédié."
         }
         super.onPause()
