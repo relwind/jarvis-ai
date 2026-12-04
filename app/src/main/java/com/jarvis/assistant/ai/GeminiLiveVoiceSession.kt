@@ -200,8 +200,8 @@ class GeminiLiveVoiceSession(
                                 .put("disabled", false)
                                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                                 .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                                .put("prefixPaddingMs", 40)
-                                .put("silenceDurationMs", 1000)
+                                .put("prefixPaddingMs", 200)
+                                .put("silenceDurationMs", 1500)
                         )
                         .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
                         .put("turnCoverage", "TURN_INCLUDES_ONLY_ACTIVITY")
@@ -222,7 +222,31 @@ class GeminiLiveVoiceSession(
                             )
                         )
                 )
-                .put("inputAudioTranscription", JSONObject())
+                .put(
+                    "inputAudioTranscription",
+                    JSONObject()
+                        .put("languageCodes", org.json.JSONArray().put("fr-FR"))
+                        .put(
+                            "customVocabulary",
+                            org.json.JSONArray()
+                                .put("JARVIS")
+                                .put("Gemini")
+                                .put("Supabase")
+                                .put("Android")
+                                .put("GitHub")
+                                .put("Vercel")
+                                .put("Qwen")
+                                .put("GGUF")
+                                .put("Burkina Faso")
+                                .put("Ouagadougou")
+                                .put("Orange")
+                                .put("Moov")
+                                .put("Telecel")
+                                .put("BEP2")
+                                .put("mécanique générale")
+                        )
+                        .put("mode", "VERBATIM")
+                )
                 .put("outputAudioTranscription", JSONObject())
                 .put(
                     "systemInstruction",
