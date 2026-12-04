@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import com.jarvis.assistant.skills.JarvisSkillRegistry
+import com.jarvis.assistant.skills.PhoneControlSkill
 import com.jarvis.assistant.voice.asr.ParallelAsrPipeline
 import com.jarvis.assistant.voice.asr.SherpaFrenchModelConfig
 import com.jarvis.assistant.voice.asr.SherpaStreamingEngine
@@ -582,7 +583,14 @@ class VoiceSessionService : Service() {
                                 userTranscriptBuffer.clear()
                                 if (completeText.isNotBlank()) {
                                     emit(EVENT_INPUT, completeText)
-                                    if (isSleepCommand(completeText)) returnToStandby()
+                                    if (isSleepCommand(completeText)) {
+                                        returnToStandby()
+                                    } else {
+                                        // Run safe phone-opening commands locally even during Gemini Live.
+                                        PhoneControlSkill.execute(applicationContext, completeText)?.let { actionResult ->
+                                            emit(EVENT_OUTPUT, actionResult)
+                                        }
+                                    }
                                 }
                             }
                         }
