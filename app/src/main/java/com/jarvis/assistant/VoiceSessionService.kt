@@ -37,6 +37,7 @@ class VoiceSessionService : Service() {
         const val EXTRA_MESSAGE = "event_message"
         const val EVENT_STATUS = "status"
         const val EVENT_INPUT = "input"
+        const val EVENT_INTERIM_INPUT = "interim_input"
         const val EVENT_OUTPUT = "output"
         const val EVENT_TURN = "turn"
         const val EVENT_ERROR = "error"
@@ -68,6 +69,7 @@ class VoiceSessionService : Service() {
     @Volatile private var destroyed = false
     @Volatile private var wakeStartQueued = false
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
+    private val userTranscriptBuffer = StringBuilder()
 
     override fun onCreate() {
         super.onCreate()
@@ -276,9 +278,20 @@ class VoiceSessionService : Service() {
                             emit(EVENT_STATUS, message)
                             updateNotification(message)
                         }
-                        override fun onInputTranscript(text: String) {
-                            emit(EVENT_INPUT, text)
-                            if (isSleepCommand(text)) returnToStandby()
+                        override fun onInterimInputTranscript(text: String) {
+                            emit(EVENT_INTERIM_INPUT, text)
+                        }
+                        override fun onInputTranscript(text: String, finished: Boolean) {
+                            synchronized(userTranscriptBuffer) {
+                                userTranscriptBuffer.append(text)
+                                if (!finished) return
+                                val completeText = userTranscriptBuffer.toString().trim()
+                                userTranscriptBuffer.clear()
+                                if (completeText.isNotBlank()) {
+                                    emit(EVENT_INPUT, completeText)
+                                    if (isSleepCommand(completeText)) returnToStandby()
+                                }
+                            }
                         }
                         override fun onOutputTranscript(text: String) { emit(EVENT_OUTPUT, text) }
                         override fun onTurnComplete() { emit(EVENT_TURN, "") }
