@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -70,6 +72,8 @@ class VoiceSessionService : Service() {
     @Volatile private var wakeStartQueued = false
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private val userTranscriptBuffer = StringBuilder()
+    @Volatile private var bluetoothScoRequested = false
+    @Volatile private var previousAudioMode: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -145,6 +149,7 @@ class VoiceSessionService : Service() {
         wakeExecutor.execute {
             try {
                 if (!standbyEnabled || isRunning || destroyed) return@execute
+                ensureBluetoothAudioRoute()
                 val directory = File(filesDir, MODEL_NAME)
                 if (!File(directory, "am/final.mdl").isFile ||
                     !File(directory, "conf/model.conf").isFile) {
@@ -268,6 +273,7 @@ class VoiceSessionService : Service() {
         updateNotification("Connexion sécurisée à Gemini Live…")
         tokenExecutor.execute {
             try {
+                ensureBluetoothAudioRoute()
                 val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
                 if (!isRunning) return@execute
                 val session = GeminiLiveVoiceSession(
@@ -347,6 +353,58 @@ class VoiceSessionService : Service() {
         startWakeDetection()
     }
 
+    /**
+     * Android 8.1 routes a classic Bluetooth headset microphone through SCO.
+     * Keep SCO active across local wake detection and Gemini Live so the wake
+     * phrase and the conversation use the same headset microphone.
+     */
+    @Suppress("DEPRECATION")
+    private fun ensureBluetoothAudioRoute() {
+        if (bluetoothScoRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+        if (!hasBluetoothHeadset) return
+        try {
+            previousAudioMode = audioManager.mode
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (audioManager.isBluetoothScoAvailableOffCall) {
+                audioManager.startBluetoothSco()
+                bluetoothScoRequested = true
+                val deadline = System.currentTimeMillis() + 2500L
+                while (!audioManager.isBluetoothScoOn &&
+                    System.currentTimeMillis() < deadline && !destroyed) {
+                    try { Thread.sleep(100L) } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
+                }
+                audioManager.isBluetoothScoOn = audioManager.isBluetoothScoOn
+                emit(EVENT_STATUS, if (audioManager.isBluetoothScoOn)
+                    "Écouteurs Bluetooth connectés : micro et son dirigés vers les écouteurs."
+                else "Écouteurs détectés : activation du micro Bluetooth en cours.")
+            }
+        } catch (error: Exception) {
+            bluetoothScoRequested = false
+            emit(EVENT_STATUS, "Bluetooth indisponible : utilisation du micro et du haut-parleur du téléphone.")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun releaseBluetoothAudioRoute() {
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        if (bluetoothScoRequested) {
+            try { audioManager.stopBluetoothSco() } catch (_: Exception) { }
+            try { audioManager.isBluetoothScoOn = false } catch (_: Exception) { }
+        }
+        bluetoothScoRequested = false
+        previousAudioMode?.let { oldMode ->
+            try { audioManager.mode = oldMode } catch (_: Exception) { }
+        }
+        previousAudioMode = null
+    }
+
     private fun buildNotification(message: String = "JARVIS fonctionne en arrière-plan."): Notification {
         val stopIntent = Intent(this, VoiceSessionService::class.java).setAction(ACTION_STOP)
         val pendingStop = PendingIntent.getService(this, 4103, stopIntent,
@@ -394,6 +452,7 @@ class VoiceSessionService : Service() {
         stopWakeDetection()
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
+        releaseBluetoothAudioRoute()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -419,6 +478,7 @@ class VoiceSessionService : Service() {
         wakeExecutor.shutdownNow()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
         wakeLock = null
+        releaseBluetoothAudioRoute()
         super.onDestroy()
     }
 
