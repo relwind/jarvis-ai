@@ -12,7 +12,7 @@ android {
     // Keep one shared JNI library in the APK to avoid duplicate .so merge failures.
     packaging {
         jniLibs {
-            pickFirsts += "lib/arm64-v8a/libonnxruntime.so"
+            pickFirsts += "**/libonnxruntime.so"
         }
     }
 
