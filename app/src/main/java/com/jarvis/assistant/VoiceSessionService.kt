@@ -13,18 +13,22 @@ import android.os.Handler
 import android.os.Looper
 import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import org.json.JSONObject
+import org.vosk.LibVosk
+import org.vosk.LogLevel
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import java.io.File
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Owns the complete Live voice session independently of MainActivity.
- * The foreground service keeps microphone capture and playback alive while
- * the user switches apps or locks the screen.
- */
+/** Owns local wake listening and Gemini Live so the Activity can leave the foreground. */
 class VoiceSessionService : Service() {
     companion object {
+        const val ACTION_STANDBY = "com.jarvis.assistant.voice.STANDBY"
         const val ACTION_START = "com.jarvis.assistant.voice.START"
         const val ACTION_STOP = "com.jarvis.assistant.voice.STOP"
         const val ACTION_STOP_SESSION = "com.jarvis.assistant.voice.STOP_SESSION"
@@ -38,15 +42,31 @@ class VoiceSessionService : Service() {
         const val EVENT_ERROR = "error"
         @Volatile var isRunning: Boolean = false
             private set
+        @Volatile var isServiceActive: Boolean = false
+            private set
+        @Volatile var isStandby: Boolean = false
+            private set
         private const val CHANNEL_ID = "jarvis_voice_session"
         private const val NOTIFICATION_ID = 4102
+        private const val MODEL_NAME = "vosk-model-small-fr-0.22"
+        private const val SAMPLE_RATE = 16000.0f
+        private const val PREFS = "jarvis_voice_service"
+        private const val PREF_STANDBY = "standby_enabled"
     }
 
     private val tokenExecutor = Executors.newSingleThreadExecutor()
+    private val wakeExecutor = Executors.newSingleThreadExecutor()
     private val starting = AtomicBoolean(false)
+    private val wakeTransition = AtomicBoolean(false)
     private val reconnectHandler = Handler(Looper.getMainLooper())
     @Volatile private var reconnectAttempts = 0
     @Volatile private var liveSession: GeminiLiveVoiceSession? = null
+    @Volatile private var wakeModel: Model? = null
+    @Volatile private var wakeRecognizer: Recognizer? = null
+    @Volatile private var wakeSpeechService: SpeechService? = null
+    @Volatile private var standbyEnabled = false
+    @Volatile private var destroyed = false
+    @Volatile private var wakeStartQueued = false
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
@@ -58,7 +78,7 @@ class VoiceSessionService : Service() {
             val channel = NotificationChannel(
                 CHANNEL_ID, "Écoute de JARVIS", NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Indique lorsque JARVIS est en session vocale."
+                description = "Indique lorsque JARVIS est en veille ou en conversation."
                 setShowBadge(false)
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -66,30 +86,184 @@ class VoiceSessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopVoiceSession("Session arrêtée.")
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_STANDBY, false).apply()
+                stopVoiceService("JARVIS est arrêté.")
+                return START_NOT_STICKY
+            }
+            ACTION_STANDBY -> {
+                standbyEnabled = true
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_STANDBY, true).apply()
+            }
+            ACTION_START -> {
+                standbyEnabled = false
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_STANDBY, false).apply()
+            }
+            null -> {
+                standbyEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_STANDBY, false)
+                if (!standbyEnabled) {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+            }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(),
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, buildNotification())
-        }
-        isRunning = true
+        ensureForeground()
+        isServiceActive = true
         try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) { }
-        connectLiveSession()
-        return START_NOT_STICKY
+        if (standbyEnabled && intent?.action != ACTION_START) {
+            isRunning = false
+            isStandby = true
+            updateNotification("Veille locale active — dis « Jarvis, une fois ».")
+            startWakeDetection()
+        } else {
+            isRunning = true
+            isStandby = false
+            stopWakeDetection()
+            connectLiveSession()
+        }
+        return START_STICKY
     }
 
-    /** Start a fresh Live socket. Each failed session is discarded before retrying. */
+    private fun ensureForeground() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    /** Loads the already-downloaded French Vosk model and listens locally. */
+    private fun startWakeDetection() {
+        if (!standbyEnabled || isRunning || destroyed || wakeSpeechService != null || wakeStartQueued) return
+        wakeStartQueued = true
+        wakeExecutor.execute {
+            try {
+                if (!standbyEnabled || isRunning || destroyed) return@execute
+                val directory = File(filesDir, MODEL_NAME)
+                if (!File(directory, "am/final.mdl").isFile ||
+                    !File(directory, "conf/model.conf").isFile) {
+                    throw IllegalStateException("Le modèle français Vosk n'est pas installé. Ouvre JARVIS avec Internet pour terminer son installation.")
+                }
+                LibVosk.setLogLevel(LogLevel.INFO)
+                val model = wakeModel ?: Model(directory.absolutePath).also { wakeModel = it }
+                if (!standbyEnabled || isRunning || destroyed) return@execute
+                val recognizer = Recognizer(model, SAMPLE_RATE)
+                val speech = SpeechService(recognizer, SAMPLE_RATE)
+                wakeRecognizer = recognizer
+                wakeSpeechService = speech
+                Handler(Looper.getMainLooper()).post {
+                    if (!standbyEnabled || isRunning || destroyed || wakeSpeechService !== speech) {
+                        releaseWakeDetection(speech)
+                        return@post
+                    }
+                    try {
+                        isStandby = true
+                        updateNotification("Veille locale active — dis « Jarvis, une fois ».")
+                        emit(EVENT_STATUS, "JARVIS est en veille locale. Dis « Jarvis, une fois ».")
+                        speech.startListening(object : RecognitionListener {
+                            override fun onPartialResult(hypothesis: String?) {
+                                if (isWakeCommand(extractRecognizedText(hypothesis, "partial"))) onWakeDetected(speech)
+                            }
+                            override fun onResult(hypothesis: String?) {
+                                if (isWakeCommand(extractRecognizedText(hypothesis, "text"))) onWakeDetected(speech)
+                            }
+                            override fun onFinalResult(hypothesis: String?) {
+                                if (standbyEnabled && !isRunning && !destroyed && !wakeTransition.get())
+                                    restartWakeDetection(speech, 450L)
+                            }
+                            override fun onError(exception: Exception?) {
+                                if (standbyEnabled && !isRunning && !destroyed && !wakeTransition.get()) {
+                                    emit(EVENT_STATUS, "Veille vocale interrompue. Redémarrage…")
+                                    restartWakeDetection(speech, 1000L)
+                                }
+                            }
+                            override fun onTimeout() {
+                                if (standbyEnabled && !isRunning && !destroyed && !wakeTransition.get())
+                                    restartWakeDetection(speech, 700L)
+                            }
+                        })
+                    } catch (error: Exception) {
+                        emit(EVENT_ERROR, "Démarrage de la veille impossible : ${error.message ?: error.javaClass.simpleName}")
+                        restartWakeDetection(speech, 1500L)
+                    }
+                }
+            } catch (error: Exception) {
+                isStandby = false
+                emit(EVENT_ERROR, "Veille locale impossible : ${error.message ?: error.javaClass.simpleName}")
+                updateNotification("Erreur de veille locale.")
+            } finally {
+                wakeStartQueued = false
+            }
+        }
+    }
+
+    private fun extractRecognizedText(json: String?, field: String): String {
+        if (json.isNullOrBlank()) return ""
+        return try { JSONObject(json).optString(field, "") } catch (_: Exception) { "" }
+    }
+
+    private fun isWakeCommand(text: String): Boolean {
+        val normalized = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace("\\p{Mn}+".toRegex(), "")
+            .replace("[^a-z0-9 ]".toRegex(), " ")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+        return normalized.contains("jarvis une fois") || normalized.contains("jarvis une foix")
+    }
+
+    private fun onWakeDetected(expected: SpeechService) {
+        if (!standbyEnabled || isRunning || destroyed || !wakeTransition.compareAndSet(false, true)) return
+        isRunning = true
+        isStandby = false
+        emit(EVENT_STATUS, "« Jarvis, une fois » détecté. JARVIS se réveille…")
+        updateNotification("Réveil détecté — connexion à JARVIS…")
+        wakeExecutor.execute {
+            releaseWakeDetectionNow(expected)
+            Handler(Looper.getMainLooper()).post {
+                wakeTransition.set(false)
+                if (!destroyed && isRunning) connectLiveSession()
+            }
+        }
+    }
+
+    private fun restartWakeDetection(expected: SpeechService, delayMs: Long) {
+        if (!wakeTransition.compareAndSet(false, true)) return
+        wakeExecutor.execute {
+            releaseWakeDetectionNow(expected)
+            Handler(Looper.getMainLooper()).postDelayed({
+                wakeTransition.set(false)
+                if (standbyEnabled && !isRunning && !destroyed) startWakeDetection()
+            }, delayMs)
+        }
+    }
+
+    private fun releaseWakeDetection(expected: SpeechService? = null) {
+        wakeExecutor.execute { releaseWakeDetectionNow(expected) }
+    }
+
+    private fun releaseWakeDetectionNow(expected: SpeechService? = null) {
+        val speech = wakeSpeechService
+        if (expected != null && speech !== expected) return
+        wakeSpeechService = null
+        val recognizer = wakeRecognizer
+        wakeRecognizer = null
+        try { speech?.stop() } catch (_: Exception) { }
+        try { speech?.shutdown() } catch (_: Exception) { }
+        try { recognizer?.close() } catch (_: Exception) { }
+    }
+
+    private fun stopWakeDetection() {
+        wakeExecutor.execute { releaseWakeDetectionNow() }
+    }
+
     private fun connectLiveSession() {
         if (!isRunning || liveSession != null || !starting.compareAndSet(false, true)) return
         emit(EVENT_STATUS, "Connexion sécurisée à Gemini Live…")
+        updateNotification("Connexion sécurisée à Gemini Live…")
         tokenExecutor.execute {
             try {
                 val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
@@ -102,44 +276,33 @@ class VoiceSessionService : Service() {
                             emit(EVENT_STATUS, message)
                             updateNotification(message)
                         }
-
                         override fun onInputTranscript(text: String) {
                             emit(EVENT_INPUT, text)
-                            if (isSleepCommand(text)) stopVoiceSession("JARVIS est en veille.")
+                            if (isSleepCommand(text)) returnToStandby()
                         }
-
-                        override fun onOutputTranscript(text: String) {
-                            emit(EVENT_OUTPUT, text)
-                        }
-
-                        override fun onTurnComplete() {
-                            emit(EVENT_TURN, "")
-                        }
-
-                        override fun onError(message: String) {
-                            handleConnectionLost(message)
-                        }
+                        override fun onOutputTranscript(text: String) { emit(EVENT_OUTPUT, text) }
+                        override fun onTurnComplete() { emit(EVENT_TURN, "") }
+                        override fun onError(message: String) { handleConnectionLost(message) }
                     },
                     modelName
                 )
                 liveSession = session
                 if (isRunning) session.start(token) else session.stop()
             } catch (error: Exception) {
-                val message = error.message ?: "Impossible de démarrer JARVIS Live."
-                handleConnectionLost(message)
+                handleConnectionLost(error.message ?: "Impossible de démarrer JARVIS Live.")
             } finally {
                 starting.set(false)
             }
         }
     }
 
-    /** Keep the user's conversation session alive across temporary network/socket failures. */
     private fun handleConnectionLost(message: String) {
         if (!isRunning) return
         liveSession = null
         reconnectAttempts += 1
         if (reconnectAttempts > 5) {
-            stopVoiceSession("Connexion impossible après plusieurs essais : $message")
+            if (standbyEnabled) returnToStandby("Connexion impossible. JARVIS revient en veille locale.")
+            else stopVoiceService("Connexion impossible après plusieurs essais : $message")
             return
         }
         val delayMs = minOf(15000L, 1000L * (1L shl (reconnectAttempts - 1)))
@@ -147,69 +310,18 @@ class VoiceSessionService : Service() {
         emit(EVENT_STATUS, status)
         updateNotification(status)
         reconnectHandler.removeCallbacksAndMessages(null)
-        reconnectHandler.postDelayed({
-            if (isRunning && liveSession == null) connectLiveSession()
-        }, delayMs)
+        reconnectHandler.postDelayed({ if (isRunning && liveSession == null) connectLiveSession() }, delayMs)
     }
 
-    private fun buildNotification(message: String = "Tu peux changer d'application."): Notification {
-        val stopIntent = Intent(this, VoiceSessionService::class.java).setAction(ACTION_STOP)
-        val pendingStop = PendingIntent.getService(
-            this, 4103, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("JARVIS — conversation active")
-            .setContentText(message.take(110))
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, "Arrêter JARVIS", pendingStop)
-            .build()
-    }
-
-    private fun updateNotification(message: String) {
-        if (!isRunning) return
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, buildNotification(message))
-    }
-
-    private fun emit(type: String, message: String) {
-        sendBroadcast(
-            Intent(ACTION_EVENT)
-                .setPackage(packageName)
-                .putExtra(EXTRA_TYPE, type)
-                .putExtra(EXTRA_MESSAGE, message)
-        )
-    }
-
-    private fun isSleepCommand(text: String): Boolean {
-        val normalized = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-            .replace("\\p{Mn}+".toRegex(), "")
-            .replace("[^a-z0-9 ]".toRegex(), " ")
-            .replace("\\s+".toRegex(), " ")
-            .trim()
-        return normalized.contains("jarvis dors") ||
-            normalized.contains("jarvis dort") ||
-            normalized.contains("dors jarvis") ||
-            normalized.contains("dort jarvis") ||
-            normalized.contains("fin de conversation") ||
-            normalized == "arrete jarvis" ||
-            normalized == "stop jarvis"
-    }
-
-    private fun stopVoiceSession(message: String) {
-        if (!isRunning && liveSession == null) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+    /** End the online conversation and resume local listening without stopping the service. */
+    private fun returnToStandby(message: String = "JARVIS est en veille locale.") {
+        if (!standbyEnabled || destroyed) {
+            stopVoiceService(message)
             return
         }
         isRunning = false
+        isStandby = true
+        reconnectAttempts = 0
         reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
         val session = liveSession
@@ -217,17 +329,81 @@ class VoiceSessionService : Service() {
         try { session?.stop() } catch (_: Exception) { }
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
+        updateNotification("Veille locale active — dis « Jarvis, une fois ».")
+        wakeTransition.set(false)
+        startWakeDetection()
+    }
+
+    private fun buildNotification(message: String = "JARVIS fonctionne en arrière-plan."): Notification {
+        val stopIntent = Intent(this, VoiceSessionService::class.java).setAction(ACTION_STOP)
+        val pendingStop = PendingIntent.getService(this, 4103, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(this)
+        val title = if (isRunning) "JARVIS — conversation active" else "JARVIS — veille locale"
+        return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(title).setContentText(message.take(110))
+            .setCategory(Notification.CATEGORY_SERVICE).setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Arrêter JARVIS", pendingStop).build()
+    }
+
+    private fun updateNotification(message: String) {
+        if (!isServiceActive) return
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(message))
+    }
+
+    private fun emit(type: String, message: String) {
+        sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName)
+            .putExtra(EXTRA_TYPE, type).putExtra(EXTRA_MESSAGE, message))
+    }
+
+    private fun isSleepCommand(text: String): Boolean {
+        val normalized = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace("\\p{Mn}+".toRegex(), "")
+            .replace("[^a-z0-9 ]".toRegex(), " ")
+            .replace("\\s+".toRegex(), " ").trim()
+        return normalized.contains("jarvis dors") || normalized.contains("jarvis dort") ||
+            normalized.contains("dors jarvis") || normalized.contains("dort jarvis") ||
+            normalized.contains("fin de conversation") || normalized == "arrete jarvis" ||
+            normalized == "stop jarvis"
+    }
+
+    private fun stopVoiceService(message: String) {
+        standbyEnabled = false
+        isRunning = false
+        isStandby = false
+        isServiceActive = false
+        reconnectHandler.removeCallbacksAndMessages(null)
+        starting.set(false)
+        val session = liveSession
+        liveSession = null
+        try { session?.stop() } catch (_: Exception) { }
+        stopWakeDetection()
+        emit(EVENT_STATUS, message)
+        sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        destroyed = true
         isRunning = false
+        isStandby = false
+        isServiceActive = false
+        standbyEnabled = false
         reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
         try { liveSession?.stop() } catch (_: Exception) { }
         liveSession = null
+        try { wakeSpeechService?.cancel() } catch (_: Exception) { }
+        try { wakeSpeechService?.shutdown() } catch (_: Exception) { }
+        wakeSpeechService = null
+        try { wakeRecognizer?.close() } catch (_: Exception) { }
+        wakeRecognizer = null
+        try { wakeModel?.close() } catch (_: Exception) { }
+        wakeModel = null
         tokenExecutor.shutdownNow()
+        wakeExecutor.shutdownNow()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
         wakeLock = null
         super.onDestroy()
