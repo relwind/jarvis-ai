@@ -53,6 +53,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val transcript = StringBuilder()
     @Volatile private var destroyed = false
     private var finishPhraseDetected = false
+    @Volatile private var stopRequested = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -282,6 +283,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try {
             transcript.setLength(0)
             finishPhraseDetected = false
+            stopRequested = false
             transcriptText.text = ""
             val recognizer = Recognizer(model, SAMPLE_RATE)
             val service = SpeechService(recognizer, SAMPLE_RATE)
@@ -316,7 +318,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
                         if (finalText.isNotBlank() && !isFinishCommand(finalText)) appendTranscript(finalText)
+                        speechService?.shutdown()
                         speechService = null
+                        stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
                         statusText.text = if (finishPhraseDetected) {
@@ -336,7 +340,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onError(exception: Exception?) {
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
+                        speechService?.shutdown()
                         speechService = null
+                        stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
                         statusText.text = "Erreur de reconnaissance : " +
@@ -348,7 +354,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (!destroyed) {
                             statusText.text = "Le moteur vocal a interrompu l'écoute. Tu peux recommencer."
+                            speechService?.shutdown()
                             speechService = null
+                            stopRequested = false
                             dictationButton.text = "RECOMMENCER LA DICTÉE"
                             dictationButton.isEnabled = true
                         }
@@ -377,18 +385,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun isFinishCommand(value: String): Boolean {
-        val normalized = normalize(value)
-        // Vosk peut inclure les derniers mots dictés dans le même segment
-        // que la commande de fin. On vérifie donc la fin du segment, pas
-        // uniquement une égalité exacte.
-        return normalized == "jarvis j ai termine" ||
-            normalized == "jarvis j'ai termine" ||
-            normalized == "j ai termine" ||
-            normalized == "j'ai termine" ||
-            normalized.endsWith(" jarvis j ai termine") ||
-            normalized.endsWith(" jarvis j'ai termine") ||
-            normalized.endsWith(" j ai termine") ||
-            normalized.endsWith(" j'ai termine")
+        // Certains mots de fin peuvent arriver dans un segment Vosk différent.
+        // On vérifie donc aussi la fin de la phrase complète déjà reconnue.
+        val normalized = normalize(transcript.toString() + " " + value)
+        val endings = listOf(
+            "jarvis j ai termine",
+            "jarvis j'ai termine",
+            "j ai termine",
+            "j'ai termine",
+            "j ai fini",
+            "j'ai fini",
+            "c est fini",
+            "c'est fini",
+            "tu peux commencer a traiter",
+            "tu peux commencer a repondre",
+            "tu peux traiter",
+            "tu peux repondre",
+            "tu peux analyser"
+        )
+        return endings.any { normalized == it || normalized.endsWith(" $it") }
     }
 
     private fun appendTranscript(value: String) {
@@ -407,13 +422,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun stopDictation(byVoice: Boolean) {
         val service = speechService ?: return
+        if (stopRequested) return
+        stopRequested = true
         finishPhraseDetected = byVoice
         dictationButton.isEnabled = false
         statusText.text = if (byVoice) "Commande de fin détectée. Je termine…" else "Arrêt de la dictée…"
-        service.stop()
-        speechService = null
-        dictationButton.isEnabled = true
-        dictationButton.text = "RECOMMENCER LA DICTÉE"
+
+        // stop() attend la fin du thread audio : on ne bloque donc pas l'écran.
+        // On conserve le service jusqu'à onFinalResult pour ne pas perdre les derniers mots.
+        worker.execute {
+            try {
+                service.stop()
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    service.shutdown()
+                    if (speechService === service) speechService = null
+                    stopRequested = false
+                    dictationButton.isEnabled = true
+                    dictationButton.text = "RECOMMENCER LA DICTÉE"
+                    statusText.text = "Arrêt audio impossible : " +
+                        (error.message ?: error.javaClass.simpleName)
+                }
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -437,7 +469,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         destroyed = true
-        speechService?.stop()
+        speechService?.cancel()
         speechService?.shutdown()
         speechService = null
         worker.shutdownNow()
