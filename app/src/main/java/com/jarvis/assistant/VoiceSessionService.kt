@@ -463,16 +463,24 @@ class VoiceSessionService : Service() {
         if (speech != null) wakeExecutor.execute { releaseWakeDetectionNow(speech) }
         localAiExecutor.execute {
             try {
-                val prompt = buildString {
-                    append("Tu es JARVIS, un assistant vocal francophone. Réponds en français simple, naturellement et de façon concise. ")
-                    append("Ne prétends pas avoir accès à Internet ni pouvoir effectuer une action sur le téléphone si ce n'est pas réellement possible. ")
-                    append("\n\nCompétences à appliquer :\n")
-                    append(JarvisSkillRegistry.instructionsFor(clean))
-                    append("\n\nUtilisateur :\n")
-                    append(clean)
-                    append("\n\nJARVIS :")
+                // Execute deterministic, offline skills before asking the language model.
+                // This makes calculator and notes real capabilities rather than prompt-only instructions.
+                val localSkillResult = com.jarvis.assistant.skills.LocalSkillExecutor.execute(
+                    applicationContext, clean
+                )
+                val answer = localSkillResult ?: run {
+                    val prompt = buildString {
+                        append("Tu es JARVIS, un assistant vocal francophone. Réponds en français simple, naturellement et de façon concise. ")
+                        append("Ne prétends pas avoir accès à Internet ni pouvoir effectuer une action sur le téléphone si ce n'est pas réellement possible. ")
+                        append("\n\nCompétences à appliquer :\n")
+                        append(JarvisSkillRegistry.instructionsFor(clean))
+                        append("\n\nUtilisateur :\n")
+                        append(clean)
+                        append("\n\nJARVIS :")
+                    }
+                    LocalLlamaNative.generate(prompt, 220)
+                        .ifBlank { "Je n'ai pas réussi à formuler une réponse. Peux-tu répéter ?" }
                 }
-                val answer = LocalLlamaNative.generate(prompt, 220).ifBlank { "Je n'ai pas réussi à formuler une réponse. Peux-tu répéter ?" }
                 emit(EVENT_OUTPUT, answer)
                 emit(EVENT_TURN, "")
                 Handler(Looper.getMainLooper()).post {
