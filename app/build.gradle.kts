@@ -52,4 +52,5 @@ android {
 dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("ai.picovoice:porcupine-android:4.0.2")
 }
