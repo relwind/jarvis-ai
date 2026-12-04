@@ -64,6 +64,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var transcriptText: TextView
     private lateinit var deviceInfoText: TextView
     private lateinit var dictationButton: Button
+    private lateinit var messageInput: EditText
+    private lateinit var sendMessageButton: Button
+    private lateinit var settingsButton: Button
     private lateinit var wakeButton: Button
     private lateinit var catalogButton: Button
     private lateinit var onlineAiButton: Button
@@ -180,10 +183,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         geminiEngine = GeminiChatEngine({ GeminiKeyStore.read(this) })
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
-        val ink = Color.rgb(7, 13, 25)
-        val panel = Color.rgb(15, 27, 45)
-        val border = Color.rgb(34, 57, 82)
-        val cyan = Color.rgb(86, 205, 255)
+        val ink = Color.rgb(5, 10, 22)
+        val panel = Color.rgb(14, 24, 43)
+        val border = Color.rgb(38, 65, 94)
+        val cyan = Color.rgb(82, 205, 255)
         val muted = Color.rgb(157, 180, 205)
         fun rounded(fill: Int, stroke: Int = border, radius: Int = 22) =
             android.graphics.drawable.GradientDrawable().apply {
@@ -221,27 +224,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         statusText = label("Préparation de JARVIS…", 13f, cyan, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            background = rounded(Color.rgb(12, 31, 49), Color.rgb(30, 83, 113), 16)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(Color.rgb(10, 29, 48), Color.rgb(30, 83, 113), 18)
         }
         transcriptText = label(
-            "Notre conversation apparaîtra ici.\\n\\nOuvre une session pour parler naturellement à JARVIS.",
-            15f, Color.rgb(226, 237, 248)
+            "Bonjour ! Je suis JARVIS. Écris-moi ou lance le mode vocal pour commencer.",
+            16f, Color.rgb(226, 237, 248)
         ).apply {
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            minHeight = dp(74)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            minHeight = dp(180)
         }
         deviceInfoText = label(buildDeviceDiagnostics(), 11f, muted)
             .apply { setPadding(dp(4), dp(8), dp(4), dp(4)) }
 
         wakeButton = Button(this).apply {
-            text = "ACTIVER LA VEILLE VOCALE"
-            textSize = 17f
+            text = "MIC"
+            textSize = 15f
             setTextColor(Color.WHITE)
             isAllCaps = false
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(12, 154, 211), Color.rgb(30, 76, 157), Color.rgb(31, 49, 111))
+                intArrayOf(Color.rgb(12, 178, 220), Color.rgb(35, 82, 174), Color.rgb(54, 48, 145))
             ).apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setStroke(dp(3), cyan)
@@ -256,16 +259,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { onDictationButtonPressed() }
         }
         catalogText = label(
-            "Skills intégrés : conversation, étude, explications et analyse.\\nCatalogue Supabase : synchronisation en attente.",
+            "Skills intégrés : conversation, étude, explications et analyse. Catalogue Supabase en attente.",
             12f, muted
         ).apply { setPadding(dp(4), dp(8), dp(4), dp(4)) }
         catalogButton = Button(this).apply {
-            text = "Gérer les Skills"
+            text = "Gérer les compétences"
             actionButton(this)
             setOnClickListener { if (remoteSkills.isEmpty()) loadSkillCatalog() else showSkillManager() }
         }
         onlineAiButton = Button(this).apply {
-            text = if (geminiEngine.isAvailable) "GEMINI CONFIGURÉ — CLÉ MÉMORISÉE" else "Configurer Gemini une seule fois"
+            text = if (geminiEngine.isAvailable) "Gemini configuré — clé mémorisée" else "Configurer Gemini"
             actionButton(this)
             setOnClickListener { showGeminiKeyDialog() }
         }
@@ -276,7 +279,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { testGeminiConnection() }
         }
         localModelButton = Button(this).apply {
-            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "CHARGER LE CERVEAU LOCAL" else "INSTALLER LE CERVEAU LOCAL (GGUF)"
+            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "Charger le cerveau local" else "Installer le cerveau local (GGUF)"
             actionButton(this)
             setOnClickListener { chooseLocalModelFile() }
         }
@@ -286,79 +289,167 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { testFrenchVoice() }
         }
 
-        val conversationPanel = card().apply {
-            addView(sectionTitle("ÉCHANGES"))
-            addView(transcriptText)
+        messageInput = EditText(this).apply {
+            hint = "Écris à JARVIS…"
+            setHintTextColor(Color.rgb(126, 151, 179))
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            maxLines = 5
+            minLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background = rounded(Color.rgb(11, 20, 37), Color.rgb(45, 76, 108), 24)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
         }
+        sendMessageButton = Button(this).apply {
+            text = "➤"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = rounded(Color.rgb(19, 112, 190), Color.rgb(82, 205, 255), 22)
+            minWidth = dp(54)
+            minHeight = dp(54)
+            setOnClickListener {
+                val message = messageInput.text.toString().trim()
+                if (message.isNotBlank()) {
+                    transcriptText.append("\n\nTOI : $message")
+                    messageInput.setText("")
+                    askGemini(message)
+                }
+            }
+        }
+
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(label("JARVIS", 28f, Color.WHITE, true))
-            addView(label("ASSISTANT PERSONNEL INTELLIGENT", 9f, cyan, true))
+            addView(label("JARVIS", 30f, Color.WHITE, true))
+            addView(label("TON ASSISTANT PERSONNEL", 10f, cyan, true))
+        }
+        settingsButton = Button(this).apply {
+            text = "⚙"
+            textSize = 23f
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = rounded(Color.rgb(20, 34, 57), border, 18)
+            minWidth = dp(52)
+            minHeight = dp(48)
+            setOnClickListener {
+                val settingsContent = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18), dp(8), dp(18), dp(18))
+                    addView(sectionTitle("CERVEAU ET CONNEXION"))
+                    addView(localModelButton)
+                    addGap(this, 8)
+                    addView(onlineAiButton)
+                    addGap(this, 8)
+                    addView(geminiTestButton)
+                    addGap(this, 16)
+                    addView(sectionTitle("VOIX ET COMPÉTENCES"))
+                    addView(ttsTestButton)
+                    addGap(this, 8)
+                    addView(dictationButton)
+                    addGap(this, 8)
+                    addView(catalogButton)
+                    addView(catalogText)
+                    addGap(this, 12)
+                    addView(sectionTitle("DIAGNOSTIC"))
+                    addView(deviceInfoText)
+                }
+                val settingsScroll = ScrollView(this@MainActivity).apply { addView(settingsContent) }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Paramètres de JARVIS")
+                    .setView(settingsScroll)
+                    .setPositiveButton("Fermer", null)
+                    .show()
+            }
         }
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(brand, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(label("●  IA + LOCAL", 10f, Color.rgb(105, 225, 180), true))
+            addView(label("●  PRÊT", 10f, Color.rgb(105, 225, 180), true))
+            addView(settingsButton)
         }
-        val hero = card().apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(22), dp(16), dp(20))
-            addView(label("Prêt quand tu l'es.", 21f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER
-            })
-            addView(label("Dis « Jarvis, une fois ». Ensuite, parle librement.", 12f, muted).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(7), 0, dp(17))
-            })
-            addView(wakeButton, LinearLayout.LayoutParams(dp(164), dp(164)))
-            addView(label("Une seule activation pour toute la conversation", 11f, cyan).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(14), 0, 0)
-            })
+        val welcome = card().apply {
+            addView(label("Bonjour !", 23f, Color.WHITE, true))
+            addGap(this, 5)
+            addView(label("Je suis là. Comment puis-je t'aider ?", 14f, muted))
         }
-        val toolsPanel = card().apply {
-            addView(sectionTitle("CERVEAU ET PERSONNALISATION"))
+        val conversationPanel = card().apply {
+            addView(sectionTitle("CONVERSATION"))
+            addView(transcriptText)
+        }
+        val voicePanel = card().apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(wakeButton, LinearLayout.LayoutParams(dp(76), dp(76)))
+            val voiceText = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), 0, 0, 0)
+                addView(label("Mode vocal continu", 16f, Color.WHITE, true))
+                addView(label("Une activation, puis parle librement.", 12f, muted))
+            }
+            addView(voiceText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(messageInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addGap(this, 0)
+            addView(sendMessageButton, LinearLayout.LayoutParams(dp(56), dp(56)))
+        }
+        val settingsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(sectionTitle("CERVEAU ET CONNEXION"))
+            addView(localModelButton)
+            addGap(this, 8)
             addView(onlineAiButton)
             addGap(this, 8)
             addView(geminiTestButton)
-            addGap(this, 8)
-            addView(localModelButton)
-            addGap(this, 8)
-            addGap(this, 8)
+            addGap(this, 16)
+            addView(sectionTitle("VOIX ET COMPÉTENCES"))
             addView(ttsTestButton)
+            addGap(this, 8)
+            addView(dictationButton)
             addGap(this, 8)
             addView(catalogButton)
             addView(catalogText)
-        }
-        val diagnosticsPanel = card().apply {
-            addView(sectionTitle("ÉTAT DU TÉLÉPHONE"))
+            addGap(this, 12)
+            addView(sectionTitle("DIAGNOSTIC"))
             addView(deviceInfoText)
+        }
+        val settingsScroll = ScrollView(this).apply { addView(settingsContent) }
+        settingsButton.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Paramètres de JARVIS")
+                .setView(settingsScroll)
+                .setPositiveButton("Fermer", null)
+                .show()
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(22), dp(18), dp(30))
+            setPadding(dp(18), dp(22), dp(18), dp(24))
             addView(topBar)
             addGap(this, 18)
             addView(statusText)
-            addGap(this, 18)
-            addView(hero)
-            addGap(this, 18)
-            addView(sectionTitle("CONVERSATION"))
-            addView(conversationPanel)
-            addGap(this, 10)
-            addView(dictationButton, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+            addGap(this, 16)
+            addView(welcome)
+            addGap(this, 14)
+            addView(conversationPanel, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
-            addGap(this, 18)
-            addView(toolsPanel)
-            addGap(this, 18)
-            addView(diagnosticsPanel)
+            addGap(this, 12)
+            addView(voicePanel)
+            addGap(this, 10)
+            addView(composer)
         }
-        val page = ScrollView(this).apply {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(ink)
-            isFillViewport = true
-            addView(content)
+            addView(ScrollView(this@MainActivity).apply {
+                isFillViewport = true
+                addView(content)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            ))
         }
         setContentView(page)
         val skillPrefs = getSharedPreferences("jarvis_skill_settings", MODE_PRIVATE)
