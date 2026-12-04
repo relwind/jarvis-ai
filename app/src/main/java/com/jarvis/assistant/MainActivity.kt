@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import com.jarvis.assistant.ai.GeminiChatEngine
+import com.jarvis.assistant.skills.JarvisSkillRegistry
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
@@ -94,7 +95,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { onDictationButtonPressed() }
         }
         catalogText = TextView(this).apply {
-            text = "Catalogue des compétences : pas encore synchronisé."
+            text = "Skills intégrés : conversation naturelle, coach d’étude, explication claire et analyse.\nCatalogue Supabase : à synchroniser."
             textSize = 13f
             setPadding(8, 8, 8, 4)
         }
@@ -498,7 +499,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
 
-        statusText.text = "JARVIS réfléchit avec le cerveau en ligne…"
+        val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
+        statusText.text = "JARVIS réfléchit… Skills activés : $activeSkills"
         geminiEngine.generate(prompt) { result ->
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
