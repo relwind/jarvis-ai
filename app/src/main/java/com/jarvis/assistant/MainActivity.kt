@@ -365,7 +365,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         // Le bouton ARRÊTER LA DICTÉE doit lui aussi envoyer la demande.
                         // Avant cette correction, seul l'arrêt par commande vocale le faisait.
                         if (prompt.isNotBlank()) {
-                            askGemini(prompt)
+                            val isHomework = JarvisSkillRegistry.selectFor(prompt)
+                                .any { it.id == "homework_solver" }
+                            if (isHomework) {
+                                prepareHomeworkDictation(prompt)
+                            } else {
+                                askGemini(prompt)
+                            }
                         } else {
                             speakText("Je n'ai pas reçu de demande. Tu peux recommencer.", "empty-request")
                         }
@@ -491,6 +497,90 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+    }
+
+    /**
+     * Pour un devoir dicté, Gemini remet d'abord la reconnaissance vocale au propre.
+     * L'utilisateur relit et confirme l'énoncé avant que Jarvis commence la résolution.
+     */
+    private fun prepareHomeworkDictation(rawDictation: String) {
+        if (!geminiEngine.isAvailable) {
+            statusText.text = "Configure Gemini pour vérifier et comprendre le devoir dicté."
+            speakText("Je peux écouter ton devoir, mais j'ai besoin de Gemini pour vérifier le texte avant de le résoudre.", "homework-needs-gemini")
+            transcriptText.text = "DICTÉE BRUTE :\n$rawDictation"
+            return
+        }
+
+        statusText.text = "Je relis ta dictée pour corriger les mots et organiser l'énoncé…"
+        val correctionPrompt =
+            "Tu es chargé de TRANSCRIRE et de comprendre un devoir dicté à la voix. " +
+            "Voici la reconnaissance vocale brute, qui peut contenir des erreurs, des mots collés " +
+            "et une ponctuation absente. Reconstitue un énoncé propre, lisible et fidèle. " +
+            "Corrige uniquement les erreurs évidentes de langue et de transcription. " +
+            "Conserve exactement les nombres, signes, unités, noms propres, données et ordre des questions. " +
+            "Ne résous pas le devoir, ne complète pas les données manquantes et n'invente aucune partie. " +
+            "Si un passage est ambigu, marque-le entre crochets avec 'à confirmer'. " +
+            "Retourne uniquement l'énoncé remis au propre, avec une ponctuation et une numérotation utiles.\n\n" +
+            "DICTÉE BRUTE :\n" + rawDictation
+
+        geminiEngine.generate(correctionPrompt) { result ->
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                result.onSuccess { cleaned ->
+                    showHomeworkConfirmation(cleaned)
+                }.onFailure { error ->
+                    statusText.text = "Je n'ai pas pu vérifier la dictée : " +
+                        (error.message ?: "erreur inconnue")
+                    transcriptText.text = "DICTÉE RECONNUE :\n$rawDictation"
+                    speakText("Je n'ai pas pu vérifier le texte. Tu peux le relire et recommencer.", "homework-transcription-error")
+                }
+            }
+        }
+    }
+
+    private fun showHomeworkConfirmation(cleanedText: String) {
+        val editable = EditText(this).apply {
+            setText(cleanedText)
+            textSize = 17f
+            minLines = 5
+            maxLines = 14
+            gravity = Gravity.TOP
+            setPadding(24, 16, 24, 16)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Relis l'énoncé. Tu peux corriger un mot, un nombre ou une formule avant de demander la résolution."
+                textSize = 14f
+            })
+            addView(editable, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 280).toInt()
+            ))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Vérification du devoir dicté")
+            .setView(container)
+            .setNegativeButton("Recommencer") { _, _ ->
+                statusText.text = "Tu peux recommencer la dictée du devoir."
+                dictationButton.text = "COMMENCER LA DICTÉE"
+            }
+            .setNeutralButton("Corriger le texte", null)
+            .setPositiveButton("Confirmer et résoudre") { _, _ ->
+                val confirmed = editable.text.toString().trim()
+                if (confirmed.isBlank()) {
+                    statusText.text = "Le texte du devoir est vide. Recommence la dictée."
+                } else {
+                    transcriptText.text = "ÉNONCÉ CONFIRMÉ :\n$confirmed"
+                    askGemini(
+                        "Voici l'énoncé du devoir que j'ai dicté et que je viens de confirmer. " +
+                        "Résous toutes les questions dans l'ordre, explique les étapes simplement, " +
+                        "et signale clairement toute information manquante.\n\n" + confirmed
+                    )
+                }
+            }
+            .show()
     }
 
     private fun askGemini(prompt: String) {
