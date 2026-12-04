@@ -54,6 +54,8 @@ import java.util.zip.ZipInputStream
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     companion object {
         private const val AUDIO_PERMISSION_REQUEST = 1001
+        private const val LOCAL_MODEL_REQUEST = 1002
+        private const val LOCAL_MODEL_NAME = "jarvis-model.gguf"
         private const val MODEL_NAME = "vosk-model-small-fr-0.22"
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip"
         private const val SAMPLE_RATE = 16000.0f
@@ -67,6 +69,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var catalogButton: Button
     private lateinit var onlineAiButton: Button
     private lateinit var geminiTestButton: Button
+    private lateinit var localModelButton: Button
     private lateinit var ttsTestButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
     private var geminiVerified = false
@@ -141,6 +144,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var voiceRestartAttempts = 0
     private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val localAiWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val transcript = StringBuilder()
@@ -264,6 +268,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             actionButton(this)
             setOnClickListener { testGeminiConnection() }
         }
+        localModelButton = Button(this).apply {
+            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "CHARGER LE MODÈLE LOCAL" else "IMPORTER UN MODÈLE IA GGUF"
+            actionButton(this)
+            setOnClickListener { chooseLocalModelFile() }
+        }
         ttsTestButton = Button(this).apply {
             text = "Tester la voix française"
             actionButton(this)
@@ -307,6 +316,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addGap(this, 8)
             addView(geminiTestButton)
             addGap(this, 8)
+            addView(localModelButton)
+            addGap(this, 8)
+            addGap(this, 8)
             addView(ttsTestButton)
             addGap(this, 8)
             addView(catalogButton)
@@ -349,6 +361,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         prepareOfflineModel()
         loadSkillCatalog()
+        loadInstalledLocalModel()
     }
 
     /**
@@ -448,6 +461,75 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setNegativeButton("Fermer", null)
             .show()
     }
+    private fun chooseLocalModelFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivityForResult(intent, LOCAL_MODEL_REQUEST)
+    }
+
+    @Deprecated("Use the document picker result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != LOCAL_MODEL_REQUEST || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        localModelButton.isEnabled = false
+        localModelButton.text = "COPIE DU MODÈLE EN COURS…"
+        statusText.text = "Copie du modèle GGUF dans le stockage privé de JARVIS. Garde l'application ouverte."
+        localAiWorker.execute {
+            val result = runCatching {
+                val target = File(filesDir, LOCAL_MODEL_NAME)
+                val temporary = File(filesDir, "$LOCAL_MODEL_NAME.part")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(temporary).use { output ->
+                        input.copyTo(output, 1024 * 1024)
+                        output.fd.sync()
+                    }
+                } ?: throw IOException("Impossible de lire le fichier sélectionné.")
+                if (temporary.length() < 10L * 1024L * 1024L) {
+                    temporary.delete()
+                    throw IOException("Le fichier est trop petit pour être un modèle GGUF.")
+                }
+                if (target.exists() && !target.delete()) throw IOException("Impossible de remplacer l'ancien modèle.")
+                if (!temporary.renameTo(target)) throw IOException("Impossible d'enregistrer le modèle dans le téléphone.")
+                LocalLlamaNative.loadModel(target).getOrThrow()
+                target
+            }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                localModelButton.isEnabled = true
+                if (result.isSuccess) {
+                    localModelButton.text = "REMPLACER LE MODÈLE LOCAL"
+                    statusText.text = "Cerveau local chargé. JARVIS peut maintenant générer des réponses sans Internet."
+                } else {
+                    localModelButton.text = "RÉESSAYER L'IMPORTATION GGUF"
+                    statusText.text = "Chargement du modèle impossible : " + (result.exceptionOrNull()?.message ?: "erreur inconnue")
+                }
+                deviceInfoText.text = buildDeviceDiagnostics()
+            }
+        }
+    }
+
+    private fun loadInstalledLocalModel() {
+        val file = File(filesDir, LOCAL_MODEL_NAME)
+        if (!file.isFile) return
+        localModelButton.isEnabled = false
+        localModelButton.text = "CHARGEMENT DU CERVEAU LOCAL…"
+        localAiWorker.execute {
+            val result = LocalLlamaNative.loadModel(file)
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                localModelButton.isEnabled = true
+                localModelButton.text = if (result.isSuccess) "REMPLACER LE MODÈLE LOCAL" else "RÉESSAYER LE CHARGEMENT LOCAL"
+                statusText.text = if (result.isSuccess) "Modèle IA local prêt." else
+                    "Modèle local non chargé : " + (result.exceptionOrNull()?.message ?: "erreur inconnue")
+                deviceInfoText.text = buildDeviceDiagnostics()
+            }
+        }
+    }
+
     private fun prepareOfflineModel() {
         dictationButton.isEnabled = false
         statusText.text = "Téléchargement du modèle français (environ 41 Mo), une seule fois…"
@@ -1047,42 +1129,69 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun askGemini(prompt: String) {
-        // Les Skills locaux prioritaires s'exécutent sur le téléphone, sans appel réseau.
         val localSkillAnswer = runCatching { LocalSkillExecutor.execute(this, prompt) }
-            .getOrElse { error -> "Le Skill local a rencontré une erreur : ${error.message ?: "erreur inconnue"}" }
+            .getOrElse { error -> "Le Skill local a rencontré une erreur : " + (error.message ?: "erreur inconnue") }
         if (localSkillAnswer != null) {
-            transcriptText.text = "TOI :\\n$prompt\\n\\nJARVIS :\\n$localSkillAnswer"
-            statusText.text = "Skill local exécuté sur le téléphone."
-            if (!speakText(localSkillAnswer, "jarvis-local-skill")) {
-                statusText.text = "Résultat affiché. " + ttsStatusMessage
-                if (conversationMode) startDictation()
+            showJarvisAnswer(prompt, localSkillAnswer, "Skill local exécuté sur le téléphone.")
+            return
+        }
+
+        if (LocalLlamaNative.isModelLoaded()) {
+            val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
+            setOrbState("thinking")
+            statusText.text = "JARVIS réfléchit sur le téléphone… Skills disponibles : " + activeSkills
+            localAiWorker.execute {
+                val result = runCatching {
+                    val localPrompt = "Tu es JARVIS, un assistant personnel utile. Réponds en français simple, clairement et avec des étapes. " +
+                        "Pour un exercice, explique le raisonnement sans inventer les données manquantes. " +
+                        "Compétences pertinentes : " + activeSkills + ".\nUtilisateur : " + prompt + "\nJARVIS :"
+                    LocalLlamaNative.generate(localPrompt, 220)
+                }
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    if (result.isSuccess && result.getOrNull().orEmpty().isNotBlank()) {
+                        showJarvisAnswer(prompt, result.getOrThrow(), "Réponse produite par le cerveau local, sans Internet.")
+                    } else if (geminiEngine.isAvailable) {
+                        statusText.text = "Le modèle local a rencontré un problème. Passage à Gemini…"
+                        askGeminiOnline(prompt)
+                    } else {
+                        statusText.text = "Erreur du cerveau local : " + (result.exceptionOrNull()?.message ?: "réponse vide")
+                        if (conversationMode) startDictation()
+                    }
+                }
             }
             return
         }
+        askGeminiOnline(prompt)
+    }
 
+    private fun showJarvisAnswer(prompt: String, answer: String, status: String) {
+        transcriptText.text = "TOI :\n" + prompt + "\n\nJARVIS :\n" + answer
+        statusText.text = status
+        if (!speakText(answer, "jarvis-answer")) {
+            statusText.text = status + " " + ttsStatusMessage
+            if (conversationMode) startDictation()
+        }
+    }
+
+    private fun askGeminiOnline(prompt: String) {
         if (!geminiEngine.isAvailable) {
-            statusText.text = "Cerveau en ligne non configuré. Appuie sur CONFIGURER LE CERVEAU EN LIGNE."
-            if (!speakText("Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.", "gemini-not-configured") && conversationMode) startDictation()
+            statusText.text = "Aucun cerveau IA n'est configuré. Importe un modèle GGUF ou configure Gemini."
+            if (!speakText("Je suis prêt, mais aucun cerveau IA n'est configuré.", "ai-not-configured") && conversationMode) startDictation()
             return
         }
-
         val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
         setOrbState("thinking")
-        statusText.text = "JARVIS réfléchit… Skills activés : $activeSkills"
+        statusText.text = "JARVIS réfléchit avec Gemini… Skills activés : " + activeSkills
         geminiEngine.generate(prompt) { result ->
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 result.onSuccess { answer ->
-                    transcriptText.text = "TOI :\n$prompt\n\nJARVIS :\n$answer"
-                    statusText.text = "Réponse reçue de Gemini."
-                    if (!speakText(answer, "jarvis-answer")) {
-                        statusText.text = "Réponse reçue et affichée. " + ttsStatusMessage
-                        if (conversationMode) startDictation()
-                    }
+                    showJarvisAnswer(prompt, answer, "Réponse reçue de Gemini.")
                 }.onFailure { error ->
                     statusText.text = "Gemini indisponible : " + (error.message ?: "erreur réseau") +
-                        ". Le cerveau local est encore en préparation et ne peut pas répondre hors ligne pour le moment."
-                    if (!speakText("Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.", "gemini-error") && conversationMode) startDictation()
+                        ". Le cerveau local n'est pas chargé."
+                    if (!speakText("Je n'arrive pas à joindre Gemini. Vérifie la connexion ou installe un modèle local.", "gemini-error") && conversationMode) startDictation()
                 }
             }
         }
@@ -1336,6 +1445,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { service?.cancel() } catch (_: Exception) { }
         releaseSpeechResources(service)
         worker.shutdownNow()
+        localAiWorker.shutdownNow()
         audioStopExecutor.shutdownNow()
         try { model?.close() } catch (_: Exception) { }
         model = null
