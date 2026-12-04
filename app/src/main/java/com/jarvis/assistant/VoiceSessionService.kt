@@ -81,6 +81,7 @@ class VoiceSessionService : Service() {
     @Volatile private var localTtsReady = false
     @Volatile private var localTts: TextToSpeech? = null
     @Volatile private var localTurnBusy = false
+    @Volatile private var localTurnSpeech: SpeechService? = null
     private val localAiExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate() {
@@ -329,6 +330,7 @@ class VoiceSessionService : Service() {
             val speech = SpeechService(recognizer, SAMPLE_RATE)
             wakeRecognizer = recognizer
             wakeSpeechService = speech
+            localTurnSpeech = null
             speech.startListening(object : RecognitionListener {
                 override fun onPartialResult(hypothesis: String?) {
                     val partial = extractRecognizedText(hypothesis, "partial")
@@ -362,7 +364,8 @@ class VoiceSessionService : Service() {
     }
 
     private fun handleLocalUserTurn(speech: SpeechService, recognized: String) {
-        if (!isRunning || !localConversationActive || destroyed || !starting.compareAndSet(false, true)) return
+        if (!isRunning || !localConversationActive || destroyed || localTurnSpeech === speech || !starting.compareAndSet(false, true)) return
+        localTurnSpeech = speech
         localTurnBusy = true
         val clean = recognized.trim()
         emit(EVENT_INPUT, clean)
@@ -531,6 +534,7 @@ class VoiceSessionService : Service() {
         try { session?.stop() } catch (_: Exception) { }
         localConversationActive = false
         localTurnBusy = false
+        localTurnSpeech = null
         try { localTts?.stop() } catch (_: Exception) { }
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
@@ -654,6 +658,7 @@ class VoiceSessionService : Service() {
         try { liveSession?.stop() } catch (_: Exception) { }
         liveSession = null
         localConversationActive = false
+        localTurnSpeech = null
         try { localTts?.stop() } catch (_: Exception) { }
         try { localTts?.shutdown() } catch (_: Exception) { }
         localTts = null
