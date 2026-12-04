@@ -30,7 +30,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import com.jarvis.assistant.ai.GeminiChatEngine
-import com.openwakeword.OpenWakeWord
 import com.jarvis.assistant.skills.JarvisSkillRegistry
 import com.jarvis.assistant.skills.LocalSkillExecutor
 import org.vosk.LibVosk
@@ -81,7 +80,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speechService: SpeechService? = null
     private var activeRecognizer: Recognizer? = null
     private var textToSpeech: TextToSpeech? = null
-    private var wakeDetector: OpenWakeWord? = null
     @Volatile private var wakeEnabled = false
     @Volatile private var wakeAwaitingCommand = false
     @Volatile private var conversationMode = false
@@ -838,17 +836,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun pauseWakeForDictation(onPaused: () -> Unit) {
-        if (wakeDetector == null || !wakeEnabled) {
+        val idleListener = speechService
+        if (!wakeEnabled || idleListener == null) {
             onPaused()
             return
         }
         wakeAwaitingCommand = true
         audioStopExecutor.execute {
-            try {
-                wakeDetector?.stop()
-            } finally {
-                runOnUiThread { if (!destroyed) onPaused() }
-            }
+            releaseSpeechResources(idleListener)
+            runOnUiThread { if (!destroyed) onPaused() }
         }
     }
 
@@ -1516,8 +1512,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         cancelTurnSilenceTimer()
         val service = speechService
         wakeEnabled = false
-        try { wakeDetector?.release() } catch (_: Exception) { }
-        wakeDetector = null
         try { service?.cancel() } catch (_: Exception) { }
         releaseSpeechResources(service)
         worker.shutdownNow()
