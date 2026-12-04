@@ -23,15 +23,17 @@ object IntelligentSearchSkill {
 
     private fun extractQuery(value: String): String? {
         val normalized = normalize(value)
-        val prefixes = listOf(
-            "recherche sur internet", "cherche sur internet", "fais une recherche",
-            "recherche web", "cherche sur le web", "sur le web", "actualites",
-            "les actualites", "informations recentes", "information recente",
-            "derniere nouvelle", "dernieres nouvelles", "source officielle"
+        val markers = listOf(
+            "recherche sur internet", "cherche sur internet", "recherche sur le web",
+            "cherche sur le web", "fais une recherche", "faire une recherche",
+            "recherche web", "sur le web", "actualites", "les actualites",
+            "informations recentes", "information recente", "derniere nouvelle",
+            "dernieres nouvelles", "source officielle"
         )
-        val prefix = prefixes.firstOrNull { normalized.startsWith(it) } ?: return null
+        val marker = markers.firstOrNull { normalized.contains(it) } ?: return null
+        val markerIndex = normalized.indexOf(marker)
         val raw = value.trim()
-        val query = raw.drop(prefix.length).trim(' ', ':', ',', '.', '?')
+        val query = raw.drop(markerIndex + marker.length).trim(' ', ':', ',', '.', '?')
         return query.takeIf { it.length >= 3 }?.take(180)
             ?: throw IllegalArgumentException("Précise le sujet que tu veux rechercher.")
     }
