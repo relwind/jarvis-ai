@@ -158,7 +158,7 @@ class GeminiLiveVoiceSession(
                 .put(
                     "generationConfig",
                     JSONObject()
-                        .put("responseModalities", org.json.JSONArray().put("AUDIO"))\n                        .put("sessionResumption", JSONObject())
+                        .put("responseModalities", org.json.JSONArray().put("AUDIO"))
                         .put("temperature", 0.7)
                         .put(
                             "speechConfig",
