@@ -27,13 +27,49 @@ object JarvisSkillRegistry {
                 "Garde le fil des échanges précédents."
         ),
         JarvisSkill(
+            id = "homework_solver",
+            name = "Devoirs intelligents",
+            description = "Comprend, résout et explique les devoirs dans plusieurs matières et niveaux.",
+            triggers = listOf(
+                "devoir", "devoirs", "fais cet exercice", "fais l exercice",
+                "resous cet exercice", "resous l exercice", "traite ce sujet",
+                "corrige ce sujet", "sujet d examen", "sujet examen",
+                "reponds aux questions", "réponds aux questions",
+                "aide moi a faire", "aide moi pour cet exercice",
+                "fais mon exercice", "fais mon devoir", "corrige mon devoir",
+                "question de cours", "application", "probleme de mathematique",
+                "dissertation", "commentaire compose", "redaction",
+                "traduction", "conjugaison", "bep", "examen blanc"
+            ),
+            instruction = "SKILL DEVOIRS INTELLIGENTS : tu es un professeur particulier polyvalent, " +
+                "patient et rigoureux. Tu aides pour les mathématiques, physique-chimie, français, " +
+                "anglais, histoire-géographie, SVT, informatique, mécanique, dessin technique, " +
+                "technologie, électricité et les autres matières scolaires ou professionnelles. " +
+                "Commence par identifier la matière, le niveau et ce que la consigne demande. " +
+                "Si le niveau n'est pas indiqué, adapte-toi au vocabulaire et à la difficulté du sujet " +
+                "sans inventer le niveau. Traite toutes les questions visibles et numérote les réponses " +
+                "dans le même ordre que le sujet. Pour un calcul, écris les données, la formule, " +
+                "le remplacement des valeurs, les étapes du calcul, l'unité et la réponse finale. " +
+                "Pour une question de cours, donne une réponse exacte, claire et facile à mémoriser. " +
+                "Pour une rédaction ou dissertation, construis un plan cohérent puis rédige un texte " +
+                "adapté à la consigne. Pour une langue, respecte la grammaire et explique les corrections " +
+                "si c'est utile. Pour un schéma, une figure ou un tableau absent ou illisible, ne devine " +
+                "pas : demande précisément la partie manquante. Ne fabrique jamais de données, de mesures, " +
+                "de citations ou de résultats. Vérifie les calculs, les signes, les unités et la cohérence " +
+                "avant de répondre. Utilise un français simple, des étapes courtes et des exemples utiles. " +
+                "Quand l'utilisateur demande la correction complète, donne-la entièrement avec explications. " +
+                "Quand il veut apprendre progressivement, ne révèle que l'étape nécessaire puis propose " +
+                "une seule étape suivante. Termine par une réponse finale clairement identifiable. " +
+                "N'affirme pas pouvoir lire une photo ou un document joint si son contenu n'est pas réellement " +
+                "accessible dans la conversation."
+        ),
+        JarvisSkill(
             id = "study_coach",
             name = "Coach d'étude",
             description = "Explique progressivement et corrige les exercices étape par étape.",
             triggers = listOf(
-                "bep", "exercice", "examen", "revision", "cours", "mecanique",
-                "mathematique", "maths", "physique", "chimie", "usinage",
-                "technologie", "dessin technique", "corrige", "corriger"
+                "revision", "cours", "mecanique", "mathematique", "maths", "physique",
+                "chimie", "usinage", "technologie", "dessin technique", "corrige", "corriger"
             ),
             instruction = "COACH D'ÉTUDE : explique en français facile, lentement et par petites étapes. " +
                 "Commence par l'idée essentielle, donne une définition courte si utile, puis un exemple. " +
