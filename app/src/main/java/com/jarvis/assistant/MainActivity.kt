@@ -2,18 +2,22 @@ package com.jarvis.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.ActivityManager
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
 import android.os.StatFs
 import android.speech.tts.TextToSpeech
+import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
+import com.jarvis.assistant.ai.GeminiChatEngine
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
@@ -45,6 +49,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var deviceInfoText: TextView
     private lateinit var dictationButton: Button
     private lateinit var catalogButton: Button
+    private lateinit var onlineAiButton: Button
+    private lateinit var geminiEngine: GeminiChatEngine
     private lateinit var catalogText: TextView
     private var model: Model? = null
     private var speechService: SpeechService? = null
@@ -61,6 +67,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         textToSpeech = TextToSpeech(this, this)
+        geminiEngine = GeminiChatEngine({ GeminiKeyStore.read(this) })
         statusText = TextView(this).apply {
             text = "Préparation du moteur vocal hors ligne…"
             textSize = 17f
@@ -90,6 +97,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "SYNCHRONISER LES SKILLS"
             setOnClickListener { loadSkillCatalog() }
         }
+        onlineAiButton = Button(this).apply {
+            text = if (geminiEngine.isAvailable) "CERVEAU EN LIGNE CONFIGURÉ" else "CONFIGURER LE CERVEAU EN LIGNE"
+            setOnClickListener { showGeminiKeyDialog() }
+        }
         val scroll = ScrollView(this).apply { addView(transcriptText) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,6 +110,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(deviceInfoText)
             addView(catalogText)
             addView(catalogButton)
+            addView(onlineAiButton)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -332,10 +344,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             "Dictée arrêtée."
                         }
                         if (finishPhraseDetected) {
-                            textToSpeech?.speak(
-                                "D'accord, j'ai terminé la dictée.",
-                                TextToSpeech.QUEUE_FLUSH, null, "dictation-finished"
-                            )
+                            val prompt = transcript.toString().trim()
+                            if (prompt.isNotBlank()) {
+                                askGemini(prompt)
+                            } else {
+                                textToSpeech?.speak(
+                                    "Je n'ai pas reçu de demande complète.",
+                                    TextToSpeech.QUEUE_FLUSH, null, "empty-request"
+                                )
+                            }
                         }
                     }
                 }
@@ -373,7 +390,81 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun extractText(json: String?, key: String): String {
+    private fun showGeminiKeyDialog() {
+        val field = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = "Colle ici ta clé API Gemini"
+            setSingleLine(true)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Crée une clé dans Google AI Studio, puis colle-la ici. Elle sera chiffrée sur ce téléphone."
+                textSize = 14f
+            })
+            addView(field)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Configurer Gemini")
+            .setView(content)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val key = field.text.toString().trim()
+                if (key.isNotBlank()) {
+                    runCatching { GeminiKeyStore.save(this, key) }
+                        .onSuccess {
+                            onlineAiButton.text = "CERVEAU EN LIGNE CONFIGURÉ"
+                            statusText.text = "Gemini est configuré. Les demandes vocales terminées pourront lui être envoyées."
+                        }
+                        .onFailure {
+                            statusText.text = "Impossible de protéger la clé : " + (it.message ?: "erreur")
+                        }
+                }
+            }
+            .setNeutralButton("Effacer la clé") { _, _ ->
+                GeminiKeyStore.clear(this)
+                onlineAiButton.text = "CONFIGURER LE CERVEAU EN LIGNE"
+                statusText.text = "Clé Gemini effacée."
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun askGemini(prompt: String) {
+        if (!geminiEngine.isAvailable) {
+            statusText.text = "Cerveau en ligne non configuré. Appuie sur CONFIGURER LE CERVEAU EN LIGNE."
+            textToSpeech?.speak(
+                "Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.",
+                TextToSpeech.QUEUE_FLUSH, null, "gemini-not-configured"
+            )
+            return
+        }
+
+        statusText.text = "JARVIS réfléchit avec le cerveau en ligne…"
+        geminiEngine.generate(prompt) { result ->
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                result.onSuccess { answer ->
+                    transcriptText.text = "TOI :
+$prompt
+
+JARVIS :
+$answer"
+                    statusText.text = "Réponse reçue de Gemini."
+                    textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
+                }.onFailure { error ->
+                    statusText.text = "Gemini indisponible : " + (error.message ?: "erreur réseau") +
+                        ". Le cerveau local sera ajouté comme secours."
+                    textToSpeech?.speak(
+                        "Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.",
+                        TextToSpeech.QUEUE_FLUSH, null, "gemini-error"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun extractText(json: String?, key: String) {
         if (json.isNullOrBlank()) return ""
         return try { JSONObject(json).optString(key, "").trim() } catch (_: Exception) { "" }
     }
@@ -491,6 +582,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { model?.close() } catch (_: Exception) { }
         model = null
         textToSpeech?.shutdown()
+        geminiEngine.close()
         super.onDestroy()
     }
 }
