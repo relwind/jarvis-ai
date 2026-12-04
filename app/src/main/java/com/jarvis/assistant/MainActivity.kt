@@ -2,8 +2,11 @@ package com.jarvis.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
+import android.os.StatFs
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.Button
@@ -39,6 +42,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private lateinit var statusText: TextView
     private lateinit var transcriptText: TextView
+    private lateinit var deviceInfoText: TextView
     private lateinit var dictationButton: Button
     private var model: Model? = null
     private var speechService: SpeechService? = null
@@ -61,6 +65,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             textSize = 19f
             setPadding(8, 20, 8, 20)
         }
+        deviceInfoText = TextView(this).apply {
+            textSize = 12f
+            setPadding(8, 8, 8, 12)
+            text = buildDeviceDiagnostics()
+        }
         dictationButton = Button(this).apply {
             text = "PRÉPARATION…"
             isEnabled = false
@@ -72,6 +81,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
             setPadding(24, 24, 24, 24)
             addView(statusText)
+            addView(deviceInfoText)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -79,6 +89,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         setContentView(layout)
         prepareOfflineModel()
+    }
+
+    /**
+     * Affiche les caractéristiques utiles pour vérifier la compatibilité
+     * d'un futur modèle IA local. Cette lecture ne modifie aucun réglage.
+     */
+    private fun buildDeviceDiagnostics(): String {
+        val activityManager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memoryInfo)
+        val storage = StatFs(filesDir.absolutePath)
+        val availableStorageMb = storage.availableBytes / (1024L * 1024L)
+        val totalRamMb = memoryInfo.totalMem / (1024L * 1024L)
+        val freeRamMb = memoryInfo.availMem / (1024L * 1024L)
+        val abis = Build.SUPPORTED_ABIS.joinToString(", ")
+        val abi64 = Build.SUPPORTED_64_BIT_ABIS.joinToString(", ").ifBlank { "aucun" }
+
+        return "DIAGNOSTIC POUR LE CERVEAU LOCAL\\n" +
+            "Téléphone : ${Build.MANUFACTURER} ${Build.MODEL}\\n" +
+            "Android : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\\n" +
+            "Architectures : $abis\\n" +
+            "Architecture 64 bits : $abi64\\n" +
+            "RAM totale : ${totalRamMb} Mo | disponible : ${freeRamMb} Mo\\n" +
+            "Mémoire autorisée par Android pour l'application : ${activityManager.memoryClass} Mo\\n" +
+            "Stockage disponible : ${availableStorageMb} Mo"
     }
 
     private fun prepareOfflineModel() {
