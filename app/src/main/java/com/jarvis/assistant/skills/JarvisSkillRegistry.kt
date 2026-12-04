@@ -92,7 +92,8 @@ object JarvisSkillRegistry {
             description = "Explique progressivement et corrige les exercices étape par étape.",
             triggers = listOf(
                 "revision", "cours", "mecanique", "mathematique", "maths", "physique",
-                "chimie", "usinage", "technologie", "dessin technique", "corrige", "corriger"
+                "chimie", "usinage", "technologie", "dessin technique", "corrige", "corriger",
+                "explique moi", "explique", "apprends moi", "montre moi comment"
             ),
             instruction = "COACH D'ÉTUDE : explique en français facile, lentement et par petites étapes. " +
                 "Commence par l'idée essentielle, donne une définition courte si utile, puis un exemple. " +
@@ -130,7 +131,8 @@ object JarvisSkillRegistry {
             description = "Recherche sur le Web, confronte plusieurs résultats et distingue les informations vérifiées des éléments incertains.",
             triggers = listOf(
                 "recherche sur internet", "cherche sur internet", "fais une recherche",
-                "recherche web", "sur le web", "informations recentes", "information recente",
+                "recherche web", "sur le web", "recherche la formule", "cherche la formule",
+                "recherche", "cherche", "informations recentes", "information recente",
                 "actualites", "les actualites", "derniere nouvelle", "dernieres nouvelles",
                 "quel est le prix actuel", "prix aujourd hui", "a quelle date", "source officielle"
             ),
@@ -146,8 +148,8 @@ object JarvisSkillRegistry {
             name = "Analyse et raisonnement",
             description = "Structure les demandes complexes et distingue faits, hypothèses et limites.",
             triggers = listOf(
-                "analyse", "compare", "plan", "strategie", "diagnostic", "audite",
-                "avantage", "inconvenient", "organise", "resous"
+                "analyse", "compare", "strategie", "diagnostic", "audite",
+                "avantage", "inconvenient", "organise", "raisonne", "decompose"
             ),
             instruction = "ANALYSE : identifie l'objectif, décompose le problème, vérifie les hypothèses, " +
                 "présente les étapes dans un ordre logique et signale clairement toute incertitude. " +
@@ -157,15 +159,39 @@ object JarvisSkillRegistry {
 
     fun all(): List<JarvisSkill> = skills
 
+    /**
+     * Selects every relevant skill for a compound request.
+     * Whole-word/phrase matching avoids accidental partial-word matches.
+     */
     fun selectFor(userText: String): List<JarvisSkill> {
         val normalized = normalize(userText)
-        val selected = skills.filter { skill ->
-            skill.id != "natural_conversation" &&
-                isEnabled(skill.id) &&
-                skill.triggers.isNotEmpty() && skill.triggers.any { trigger ->
-                    normalized.contains(normalize(trigger))
-                }
-        }
+        val paddedText = " $normalized "
+        val priority = mapOf(
+            "intelligent_search" to 10,
+            "homework_dictation" to 20,
+            "homework_solver" to 30,
+            "calculator" to 40,
+            "study_coach" to 50,
+            "clear_explainer" to 60,
+            "reasoning" to 70,
+            "notes" to 80
+        )
+
+        val selected = skills.mapNotNull { skill ->
+            if (skill.id == "natural_conversation" || !isEnabled(skill.id)) {
+                null
+            } else {
+                val matchedTriggers = skill.triggers
+                    .map { normalize(it) }
+                    .filter { trigger -> trigger.isNotBlank() && paddedText.contains(" $trigger ") }
+                if (matchedTriggers.isEmpty()) null
+                else skill to matchedTriggers.maxOf { it.length }
+            }
+        }.sortedWith(
+            compareByDescending<Pair<JarvisSkill, Int>> { it.second }
+                .thenBy { priority[it.first.id] ?: 100 }
+        ).map { it.first }
+
         val conversation = skills.first()
         return listOf(conversation) + selected.distinctBy { it.id }
     }
