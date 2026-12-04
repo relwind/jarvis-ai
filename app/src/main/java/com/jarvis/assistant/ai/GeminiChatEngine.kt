@@ -57,15 +57,17 @@ class GeminiChatEngine(
 
                 try {
                     val isConnectionTest = prompt.contains("JARVIS_OK", ignoreCase = true)
-                    val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
+                    val activeSkills = JarvisSkillRegistry.selectFor(prompt)
+                    val skillInstructions = activeSkills.joinToString("\n\n") { it.instruction }
+                    val isHomeworkRequest = activeSkills.any { it.id == "homework_solver" }
                     val systemPrompt =
                         "Tu es JARVIS, un assistant personnel francophone. " +
-                        "Réponds clairement, naturellement et utilement en français. " +
-                        "Adapte la longueur de ta réponse à la demande. " +
-                        "Ne prétends jamais avoir effectué une action que tu n'as pas faite. " +
-                        "Tu n'as pas accès au Web ni aux fonctions du téléphone sauf si une fonction " +
-                        "réelle te les fournit. Si une information te manque, dis-le clairement.\n\n" +
-                        "COMPÉTENCES ACTIVÉES :\n" + skillInstructions
+                            "Réponds clairement, naturellement et utilement en français. " +
+                            "Adapte la longueur de ta réponse à la demande. " +
+                            "Ne prétends jamais avoir effectué une action que tu n'as pas faite. " +
+                            "Tu n'as pas accès au Web ni aux fonctions du téléphone sauf si une fonction " +
+                            "réelle te les fournit. Si une information te manque, dis-le clairement.\n\n" +
+                            "COMPÉTENCES ACTIVÉES :\n" + skillInstructions
 
                     val contents = JSONArray()
                     if (!isConnectionTest) {
@@ -90,7 +92,8 @@ class GeminiChatEngine(
                         .put("contents", contents)
                         .put("generationConfig", JSONObject()
                             .put("temperature", 0.7)
-                            .put("maxOutputTokens", 900))
+                            // Les corrections complètes de devoirs demandent plus de place.
+                            .put("maxOutputTokens", if (isHomeworkRequest) 2400 else 900))
 
                     OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use {
                         it.write(request.toString())
