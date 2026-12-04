@@ -59,6 +59,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Volatile private var ttsReady = false
     private var ttsStatusMessage = "Voix française en préparation…"
     private lateinit var catalogText: TextView
+    private var remoteSkills: List<SupabaseSkillCatalog.SkillSummary> = emptyList()
     private var model: Model? = null
     private var speechService: SpeechService? = null
     private var activeRecognizer: Recognizer? = null
@@ -102,7 +103,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         catalogButton = Button(this).apply {
             text = "SYNCHRONISER LES SKILLS"
-            setOnClickListener { loadSkillCatalog() }
+            setOnClickListener { if (remoteSkills.isEmpty()) loadSkillCatalog() else showSkillManager() }
         }
         onlineAiButton = Button(this).apply {
             text = if (geminiEngine.isAvailable) "CLÉ GEMINI ENREGISTRÉE — CONFIGURATION" else "CONFIGURER GEMINI"
@@ -135,7 +136,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(dictationButton)
         }
         setContentView(layout)
+        val skillPrefs = getSharedPreferences("jarvis_skill_settings", MODE_PRIVATE)
+        JarvisSkillRegistry.all().forEach { skill ->
+            val localEnabled = skillPrefs.getBoolean(skill.id, true)
+            JarvisSkillRegistry.setEnabled(skill.id, localEnabled)
+        }
         prepareOfflineModel()
+        loadSkillCatalog()
     }
 
     /**
@@ -178,7 +185,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     catalogButton.isEnabled = true
-                    catalogButton.text = "ACTUALISER LES SKILLS"
+                    remoteSkills = skills
+                    val prefs = getSharedPreferences("jarvis_skill_settings", MODE_PRIVATE)
+                    skills.forEach { skill ->
+                        val localEnabled = prefs.getBoolean(skill.id, true)
+                        JarvisSkillRegistry.setEnabled(skill.id, skill.isEnabled && localEnabled)
+                    }
+                    catalogButton.text = "GÉRER LES SKILLS"
                     catalogText.text = if (skills.isEmpty()) {
                         "Connexion réussie. Aucune compétence n'est publiée pour le moment."
                     } else {
@@ -187,6 +200,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         "Catalogue synchronisé : ${skills.size} compétence(s).\n$preview"
                     }
+                    if (skills.isNotEmpty()) showSkillManager()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -200,6 +214,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun showSkillManager() {
+        val prefs = getSharedPreferences("jarvis_skill_settings", MODE_PRIVATE)
+        val available = JarvisSkillRegistry.all()
+        val labels = available.map { skill ->
+            val remote = remoteSkills.firstOrNull { it.id == skill.id }
+            val remotelyEnabled = remote?.isEnabled ?: true
+            val locallyEnabled = prefs.getBoolean(skill.id, true)
+            val enabled = remotelyEnabled && locallyEnabled
+            (if (enabled) "☑" else "☐") + "  " + skill.name +
+                (if (!remotelyEnabled) " (désactivé depuis Supabase)" else "")
+        }.toTypedArray()
+        val checked = BooleanArray(available.size) { index ->
+            val remote = remoteSkills.firstOrNull { it.id == available[index].id }
+            prefs.getBoolean(available[index].id, true) && (remote?.isEnabled ?: true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Gestion des Skills")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val skill = available[which]
+                val remoteEnabled = remoteSkills.firstOrNull { it.id == skill.id }?.isEnabled ?: true
+                val effective = isChecked && remoteEnabled
+                prefs.edit().putBoolean(skill.id, isChecked).apply()
+                JarvisSkillRegistry.setEnabled(skill.id, effective)
+            }
+            .setPositiveButton("Terminé", null)
+            .setNeutralButton("Synchroniser") { _, _ -> loadSkillCatalog() }
+            .setNegativeButton("Fermer", null)
+            .show()
+    }
     private fun prepareOfflineModel() {
         dictationButton.isEnabled = false
         statusText.text = "Téléchargement du modèle français (environ 41 Mo), une seule fois…"
