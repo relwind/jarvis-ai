@@ -11,9 +11,12 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.os.Handler
 import android.os.Looper
 import com.jarvis.assistant.ai.GeminiLiveVoiceSession
+import com.jarvis.assistant.skills.JarvisSkillRegistry
 import org.json.JSONObject
 import org.vosk.LibVosk
 import org.vosk.LogLevel
@@ -74,6 +77,11 @@ class VoiceSessionService : Service() {
     private val userTranscriptBuffer = StringBuilder()
     @Volatile private var bluetoothScoRequested = false
     @Volatile private var previousAudioMode: Int? = null
+    @Volatile private var localConversationActive = false
+    @Volatile private var localTtsReady = false
+    @Volatile private var localTts: TextToSpeech? = null
+    @Volatile private var localTurnBusy = false
+    private val localAiExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate() {
         super.onCreate()
@@ -232,8 +240,183 @@ class VoiceSessionService : Service() {
             releaseWakeDetectionNow(expected)
             Handler(Looper.getMainLooper()).post {
                 wakeTransition.set(false)
-                if (!destroyed && isRunning) connectLiveSession()
+                if (!destroyed && isRunning) startLocalConversation()
             }
+        }
+    }
+
+    /**
+     * Conversation vocale entièrement locale : Vosk -> llama.cpp -> synthèse vocale Android.
+     * Aucun jeton réseau ni Gemini n'est utilisé après le réveil local.
+     */
+    private fun startLocalConversation() {
+        if (!isRunning || destroyed || localConversationActive) return
+        localConversationActive = true
+        emit(EVENT_STATUS, "Préparation du cerveau local…")
+        updateNotification("Préparation de la conversation locale…")
+        localAiExecutor.execute {
+            try {
+                ensureBluetoothAudioRoute()
+                val voskDirectory = File(filesDir, MODEL_NAME)
+                if (!File(voskDirectory, "am/final.mdl").isFile) {
+                    throw IllegalStateException("Le modèle vocal français Vosk n'est pas installé.")
+                }
+                val gguf = File(filesDir, "jarvis-model.gguf")
+                if (!LocalLlamaNative.isModelLoaded()) {
+                    if (!gguf.isFile) throw IllegalStateException("Le cerveau local Qwen n'est pas installé. Importe d'abord le fichier GGUF dans JARVIS.")
+                    LocalLlamaNative.loadModel(gguf).getOrThrow()
+                }
+                val model = wakeModel ?: Model(voskDirectory.absolutePath).also { wakeModel = it }
+                if (localTts == null) {
+                    Handler(Looper.getMainLooper()).post {
+                        if (localTts == null && !destroyed) {
+                            localTts = TextToSpeech(applicationContext) { status ->
+                                val engine = localTts
+                                if (status == TextToSpeech.SUCCESS && engine != null) {
+                                    val language = engine.setLanguage(Locale.FRENCH)
+                                    localTtsReady = language != TextToSpeech.LANG_MISSING_DATA &&
+                                        language != TextToSpeech.LANG_NOT_SUPPORTED
+                                    engine.setSpeechRate(0.95f)
+                                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                        override fun onStart(utteranceId: String?) {}
+                                        override fun onDone(utteranceId: String?) {
+                                            if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
+                                                startLocalListening()
+                                            }
+                                        }
+                                        @Deprecated("Deprecated in Android")
+                                        override fun onError(utteranceId: String?) {
+                                            if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
+                                                emit(EVENT_STATUS, "La voix a rencontré un problème. Je reprends l'écoute.")
+                                                startLocalListening()
+                                            }
+                                        }
+                                    })
+                                    emit(EVENT_STATUS, if (localTtsReady) "Voix française prête." else "Voix française indisponible. Vérifie les données vocales françaises d'Android.")
+                                    if (localTtsReady) startLocalListening()
+                                } else {
+                                    emit(EVENT_ERROR, "Le moteur vocal Android n'a pas pu démarrer.")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Handler(Looper.getMainLooper()).post {
+                        if (localTtsReady && isRunning && localConversationActive) startLocalListening()
+                    }
+                }
+                emit(EVENT_STATUS, "Cerveau local prêt. Tu peux parler naturellement.")
+                updateNotification("Conversation locale active — parle à JARVIS.")
+            } catch (error: Exception) {
+                localConversationActive = false
+                isRunning = false
+                emit(EVENT_ERROR, "Conversation locale impossible : ${error.message ?: error.javaClass.simpleName}")
+                updateNotification("Erreur du cerveau local.")
+                if (standbyEnabled) {
+                    isStandby = true
+                    startWakeDetection()
+                }
+            }
+        }
+    }
+
+    private fun startLocalListening() {
+        if (!isRunning || !localConversationActive || destroyed || localTurnBusy) return
+        try {
+            ensureBluetoothAudioRoute()
+            val model = wakeModel ?: throw IllegalStateException("Modèle Vosk indisponible.")
+            val recognizer = Recognizer(model, SAMPLE_RATE)
+            val speech = SpeechService(recognizer, SAMPLE_RATE)
+            wakeRecognizer = recognizer
+            wakeSpeechService = speech
+            speech.startListening(object : RecognitionListener {
+                override fun onPartialResult(hypothesis: String?) {
+                    val partial = extractRecognizedText(hypothesis, "partial")
+                    if (partial.isNotBlank()) emit(EVENT_INTERIM_INPUT, partial)
+                }
+                override fun onResult(hypothesis: String?) {
+                    val text = extractRecognizedText(hypothesis, "text")
+                    if (text.isNotBlank()) handleLocalUserTurn(speech, text)
+                }
+                override fun onFinalResult(hypothesis: String?) {
+                    val text = extractRecognizedText(hypothesis, "text")
+                    if (text.isNotBlank()) handleLocalUserTurn(speech, text)
+                    else if (isRunning && localConversationActive && !localTurnBusy) restartLocalListening(speech)
+                }
+                override fun onError(exception: Exception?) {
+                    if (isRunning && localConversationActive && !destroyed) {
+                        emit(EVENT_STATUS, "Micro interrompu. Je relance l'écoute locale…")
+                        restartLocalListening(speech)
+                    }
+                }
+                override fun onTimeout() {
+                    if (isRunning && localConversationActive && !destroyed && !localTurnBusy) restartLocalListening(speech)
+                }
+            })
+            emit(EVENT_STATUS, "JARVIS t'écoute. Parle naturellement.")
+            updateNotification("J'écoute — conversation locale.")
+        } catch (error: Exception) {
+            emit(EVENT_ERROR, "Micro local indisponible : ${error.message ?: error.javaClass.simpleName}")
+            restartLocalListening(null)
+        }
+    }
+
+    private fun handleLocalUserTurn(speech: SpeechService, recognized: String) {
+        if (!isRunning || !localConversationActive || destroyed || !starting.compareAndSet(false, true)) return
+        localTurnBusy = true
+        val clean = recognized.trim()
+        emit(EVENT_INPUT, clean)
+        if (isSleepCommand(clean)) {
+            starting.set(false)
+            localTurnBusy = false
+            localConversationActive = false
+            returnToStandby("D'accord. Je me rendors. Dis « Jarvis, une fois » pour me réveiller.")
+            return
+        }
+        wakeExecutor.execute { releaseWakeDetectionNow(speech) }
+        localAiExecutor.execute {
+            try {
+                val prompt = buildString {
+                    append("Tu es JARVIS, un assistant vocal francophone. Réponds en français simple, naturellement et de façon concise. ")
+                    append("Ne prétends pas avoir accès à Internet ni pouvoir effectuer une action sur le téléphone si ce n'est pas réellement possible. ")
+                    append("\n\nCompétences à appliquer :\n")
+                    append(JarvisSkillRegistry.instructionsFor(clean))
+                    append("\n\nUtilisateur :\n")
+                    append(clean)
+                    append("\n\nJARVIS :")
+                }
+                val answer = LocalLlamaNative.generate(prompt, 220).ifBlank { "Je n'ai pas réussi à formuler une réponse. Peux-tu répéter ?" }
+                emit(EVENT_OUTPUT, answer)
+                emit(EVENT_TURN, "")
+                Handler(Looper.getMainLooper()).post {
+                    val engine = localTts
+                    if (isRunning && localConversationActive && !destroyed && localTtsReady && engine != null) {
+                        engine.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "local-answer")
+                    } else if (isRunning && localConversationActive && !destroyed) {
+                        emit(EVENT_ERROR, "La voix française n'est pas prête. Vérifie le moteur vocal Android.")
+                    }
+                }
+            } catch (error: Exception) {
+                val message = "J'ai rencontré un problème avec le cerveau local : ${error.message ?: "erreur inconnue"}"
+                emit(EVENT_ERROR, message)
+                Handler(Looper.getMainLooper()).post {
+                    val engine = localTts
+                    if (localTtsReady && engine != null) engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "local-answer")
+                    else restartLocalListening(null)
+                }
+            } finally {
+                starting.set(false)
+                localTurnBusy = false
+            }
+        }
+    }
+
+    private fun restartLocalListening(expected: SpeechService?) {
+        wakeExecutor.execute {
+            releaseWakeDetectionNow(expected)
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (isRunning && localConversationActive && !destroyed) startLocalListening()
+            }, 350L)
         }
     }
 
@@ -346,6 +529,9 @@ class VoiceSessionService : Service() {
         val session = liveSession
         liveSession = null
         try { session?.stop() } catch (_: Exception) { }
+        localConversationActive = false
+        localTurnBusy = false
+        try { localTts?.stop() } catch (_: Exception) { }
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
         updateNotification("Veille locale active — dis « Jarvis, une fois ».")
@@ -467,6 +653,11 @@ class VoiceSessionService : Service() {
         starting.set(false)
         try { liveSession?.stop() } catch (_: Exception) { }
         liveSession = null
+        localConversationActive = false
+        try { localTts?.stop() } catch (_: Exception) { }
+        try { localTts?.shutdown() } catch (_: Exception) { }
+        localTts = null
+        localTtsReady = false
         try { wakeSpeechService?.cancel() } catch (_: Exception) { }
         try { wakeSpeechService?.shutdown() } catch (_: Exception) { }
         wakeSpeechService = null
@@ -475,6 +666,7 @@ class VoiceSessionService : Service() {
         try { wakeModel?.close() } catch (_: Exception) { }
         wakeModel = null
         tokenExecutor.shutdownNow()
+        localAiExecutor.shutdownNow()
         wakeExecutor.shutdownNow()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
         wakeLock = null
