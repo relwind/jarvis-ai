@@ -1171,26 +1171,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "JARVIS réfléchit sur le téléphone… Skills disponibles : " + activeSkills
             localAiWorker.execute {
                 val result = runCatching {
-                    val localPrompt = if (activeSkills.isBlank()) prompt else
-                        "Compétences pertinentes disponibles : " + activeSkills + ".\nDemande : " + prompt
+                    val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
+                    val localPrompt = buildString {
+                        append("Instructions des compétences pertinentes :\\n")
+                        append(skillInstructions)
+                        append("\\n\\nDemande de l'utilisateur :\\n")
+                        append(prompt)
+                    }
                     LocalLlamaNative.generate(localPrompt, 220)
                 }
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     if (result.isSuccess && result.getOrNull().orEmpty().isNotBlank()) {
                         showJarvisAnswer(prompt, result.getOrThrow(), "Réponse produite par le cerveau local, sans Internet.")
-                    } else if (geminiEngine.isAvailable) {
-                        statusText.text = "Le modèle local a rencontré un problème. Passage à Gemini…"
-                        askGeminiOnline(prompt)
                     } else {
-                        statusText.text = "Erreur du cerveau local : " + (result.exceptionOrNull()?.message ?: "réponse vide")
+                        statusText.text = "Le cerveau local n'a pas pu répondre : " +
+                            (result.exceptionOrNull()?.message ?: "réponse vide") +
+                            ". Aucune donnée n'a été envoyée à Gemini."
+                        speakText("Je n'ai pas réussi à répondre avec mon cerveau local. Réessaie avec une demande plus courte.", "local-ai-error")
                         if (conversationMode) startDictation()
                     }
                 }
             }
             return
         }
-        askGeminiOnline(prompt)
+        statusText.text = "Le cerveau local n'est pas encore installé. Importe le fichier GGUF pour discuter hors ligne."
+        speakText("Mon cerveau local n'est pas encore installé. Importe le modèle GGUF pour que nous puissions discuter sans Internet.", "local-ai-not-installed")
+        if (conversationMode) startDictation()
     }
 
     private fun showJarvisAnswer(prompt: String, answer: String, status: String) {
