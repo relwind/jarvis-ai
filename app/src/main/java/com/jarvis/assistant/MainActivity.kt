@@ -51,8 +51,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var catalogButton: Button
     private lateinit var onlineAiButton: Button
     private lateinit var geminiTestButton: Button
+    private lateinit var ttsTestButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
     private var geminiVerified = false
+    @Volatile private var ttsReady = false
+    private var ttsStatusMessage = "Voix française en préparation…"
     private lateinit var catalogText: TextView
     private var model: Model? = null
     private var speechService: SpeechService? = null
@@ -108,6 +111,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             isEnabled = geminiEngine.isAvailable
             setOnClickListener { testGeminiConnection() }
         }
+        ttsTestButton = Button(this).apply {
+            text = "TESTER LA VOIX FRANÇAISE"
+            setOnClickListener { testFrenchVoice() }
+        }
         val scroll = ScrollView(this).apply { addView(transcriptText) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -119,6 +126,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(catalogButton)
             addView(onlineAiButton)
             addView(geminiTestButton)
+            addView(ttsTestButton)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -357,10 +365,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (prompt.isNotBlank()) {
                             askGemini(prompt)
                         } else {
-                            textToSpeech?.speak(
-                                "Je n'ai pas reçu de demande. Tu peux recommencer.",
-                                TextToSpeech.QUEUE_FLUSH, null, "empty-request"
-                            )
+                            speakText("Je n'ai pas reçu de demande. Tu peux recommencer.", "empty-request")
                         }
                     }
                 }
@@ -470,10 +475,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         geminiVerified = true
                         onlineAiButton.text = "GEMINI CONNECTÉ ET VÉRIFIÉ"
                         statusText.text = "Connexion réussie : Google Gemini a reçu la demande et a répondu. Tu peux maintenant lui parler."
-                        textToSpeech?.speak(
-                            "La connexion avec Gemini fonctionne.",
-                            TextToSpeech.QUEUE_FLUSH, null, "gemini-test-success"
-                        )
+                        speakText("La connexion avec Gemini fonctionne.", "gemini-test-success")
                     } else {
                         geminiVerified = false
                         onlineAiButton.text = "RÉPONSE GEMINI À VÉRIFIER"
@@ -492,10 +494,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun askGemini(prompt: String) {
         if (!geminiEngine.isAvailable) {
             statusText.text = "Cerveau en ligne non configuré. Appuie sur CONFIGURER LE CERVEAU EN LIGNE."
-            textToSpeech?.speak(
-                "Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.",
-                TextToSpeech.QUEUE_FLUSH, null, "gemini-not-configured"
-            )
+            speakText("Je suis prêt, mais le cerveau en ligne n'est pas encore configuré.", "gemini-not-configured")
             return
         }
 
@@ -506,14 +505,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 result.onSuccess { answer ->
                     transcriptText.text = "TOI :\n$prompt\n\nJARVIS :\n$answer"
                     statusText.text = "Réponse reçue de Gemini."
-                    textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
+                    if (!speakText(answer, "jarvis-answer")) {
+                        statusText.text = "Réponse reçue et affichée. " + ttsStatusMessage
+                    }
                 }.onFailure { error ->
                     statusText.text = "Gemini indisponible : " + (error.message ?: "erreur réseau") +
                         ". Le cerveau local sera ajouté comme secours."
-                    textToSpeech?.speak(
-                        "Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.",
-                        TextToSpeech.QUEUE_FLUSH, null, "gemini-error"
-                    )
+                    speakText("Je n'arrive pas à joindre le cerveau en ligne. Réessaie quand la connexion sera disponible.", "gemini-error")
                 }
             }
         }
@@ -610,7 +608,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) textToSpeech?.language = Locale.FRENCH
+        ttsReady = false
+        if (status != TextToSpeech.SUCCESS) {
+            ttsStatusMessage = "Le moteur vocal Android n'a pas démarré. Vérifie le moteur de synthèse vocale dans les paramètres du téléphone."
+            runOnUiThread { if (!destroyed) statusText.text = ttsStatusMessage }
+            return
+        }
+        val engine = textToSpeech ?: return
+        val languageResult = engine.setLanguage(Locale.FRENCH)
+        when (languageResult) {
+            TextToSpeech.LANG_MISSING_DATA -> ttsStatusMessage = "Les données de la voix française manquent. Installe le français dans les paramètres de synthèse vocale Android."
+            TextToSpeech.LANG_NOT_SUPPORTED -> ttsStatusMessage = "Le moteur vocal installé ne prend pas en charge le français."
+            else -> {
+                ttsReady = true
+                ttsStatusMessage = "Voix française prête."
+                engine.setSpeechRate(0.95f)
+            }
+        }
+        runOnUiThread {
+            if (!destroyed) {
+                ttsTestButton.isEnabled = ttsReady
+                statusText.text = ttsStatusMessage
+            }
+        }
+    }
+
+    private fun speakText(text: String, utteranceId: String): Boolean {
+        val engine = textToSpeech
+        if (!ttsReady || engine == null) return false
+        return try {
+            val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result == TextToSpeech.SUCCESS) true else {
+                ttsStatusMessage = "Le moteur vocal a refusé de lire le texte (code $result)."
+                false
+            }
+        } catch (error: Exception) {
+            ttsStatusMessage = "Erreur de lecture vocale : ${error.message ?: error.javaClass.simpleName}"
+            false
+        }
+    }
+
+    private fun testFrenchVoice() {
+        if (!ttsReady) {
+            statusText.text = ttsStatusMessage
+            return
+        }
+        val spoken = speakText("Bonjour. Je suis Jarvis. Ma voix française fonctionne correctement.", "french-voice-test")
+        statusText.text = if (spoken) "Test vocal lancé : écoute la phrase de JARVIS." else ttsStatusMessage
     }
 
     /** Ferme ensemble le flux audio et le recognizer natif qui lui appartient. */
