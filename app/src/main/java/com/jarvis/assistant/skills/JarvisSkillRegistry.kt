@@ -52,6 +52,20 @@ object JarvisSkillRegistry {
                 "définis les mots difficiles et vérifie la compréhension sans multiplier les questions."
         ),
         JarvisSkill(
+            id = "calculator",
+            name = "Calculatrice",
+            description = "Effectue localement des calculs arithmétiques simples.",
+            triggers = listOf("calcule", "calcul", "combien font", "combien fait", "fais le calcul"),
+            instruction = "CALCULATRICE : si une expression mathématique est fournie, vérifie les opérations et explique brièvement le résultat."
+        ),
+        JarvisSkill(
+            id = "notes",
+            name = "Notes personnelles",
+            description = "Enregistre et retrouve les notes locales de l'utilisateur.",
+            triggers = listOf("note que", "prends note", "enregistre une note", "ajoute une note", "mes notes", "rappelle moi mes notes"),
+            instruction = "NOTES : utilise uniquement les notes réellement enregistrées dans l'application. Ne prétends jamais enregistrer une note si l'outil local n'a pas confirmé l'enregistrement."
+        ),
+        JarvisSkill(
             id = "reasoning",
             name = "Analyse et raisonnement",
             description = "Structure les demandes complexes et distingue faits, hypothèses et limites.",
