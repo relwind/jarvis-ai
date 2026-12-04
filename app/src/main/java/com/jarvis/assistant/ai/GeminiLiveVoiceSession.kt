@@ -9,6 +9,9 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.AudioManager
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import android.util.Base64
 import okhttp3.OkHttpClient
@@ -66,6 +69,9 @@ class GeminiLiveVoiceSession(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var player: AudioTrack? = null
+    @Volatile private var echoCanceler: AcousticEchoCanceler? = null
+    @Volatile private var noiseSuppressor: NoiseSuppressor? = null
+    @Volatile private var automaticGainControl: AutomaticGainControl? = null
     @Volatile private var setupComplete = false
 
     /** Connect once for one explicit user-started conversation. */
@@ -145,14 +151,32 @@ class GeminiLiveVoiceSession(
     }
 
     private fun createSetupMessage(): JSONObject {
+        val enabledSkills = com.jarvis.assistant.skills.JarvisSkillRegistry.all()
+            .filter { com.jarvis.assistant.skills.JarvisSkillRegistry.isEnabled(it.id) }
+        val skillInstructions = enabledSkills.joinToString("\\n\\n") {
+            "COMPÉTENCE ${it.name} : ${it.instruction}"
+        }
         val instruction = """
             Tu es JARVIS, l'assistant personnel de l'utilisateur.
             Parle naturellement en français, avec des réponses claires et directes.
-            Tu es dans une conversation vocale en direct : réponds sans attendre
-            une transcription complète et laisse l'utilisateur t'interrompre.
+            Tu es dans une conversation vocale en direct : réponds naturellement, même si
+            l'utilisateur parle vite, enchaîne les mots, fait des pauses ou a un accent francophone
+            d'Afrique de l'Ouest. Ne lui demande pas de parler lentement sauf si tu n'as vraiment
+            pas compris.
+            Corrige mentalement les petites erreurs probables de transcription à partir du contexte,
+            mais ne devine jamais un nom, un nombre, une unité, une date ou une consigne qui change
+            le sens. Si une donnée importante est incertaine, demande de la répéter précisément.
+            Privilégie le sens de la phrase entière plutôt qu'un mot isolé.
+            À CHAQUE nouvelle demande, sélectionne automatiquement les compétences pertinentes
+            dans le catalogue ci-dessous. Les compétences générales restent disponibles à tout moment;
+            active celles qui correspondent au sujet sans attendre que l'utilisateur prononce le mot
+            « skill ». Combine plusieurs compétences si nécessaire.
             Ne réponds pas aux bruits ambiants comme s'ils étaient forcément adressés à toi.
             Si tu n'es pas sûr que l'utilisateur s'adresse à toi, demande brièvement confirmation.
             N'affirme jamais avoir exécuté une action du téléphone sans confirmation réelle.
+
+            CATALOGUE DES COMPÉTENCES ACTIVÉES :
+            $skillInstructions
         """.trimIndent()
         return JSONObject().put(
             "setup",
@@ -259,6 +283,24 @@ class GeminiLiveVoiceSession(
                     throw IllegalStateException("Impossible d'initialiser le microphone.")
                 }
                 recorder = localRecorder
+                // Les traitements matériels disponibles améliorent la voix parlée
+                // lorsque le débit augmente ou que le niveau sonore varie.
+                val sessionId = localRecorder.audioSessionId
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = runCatching {
+                        AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                    }.getOrNull()
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = runCatching {
+                        NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    }.getOrNull()
+                }
+                if (AutomaticGainControl.isAvailable()) {
+                    automaticGainControl = runCatching {
+                        AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                    }.getOrNull()
+                }
                 localRecorder.startRecording()
                 val buffer = ByteArray(AUDIO_CHUNK_BYTES)
                 while (active.get() && microphoneRunning.get()) {
@@ -369,6 +411,12 @@ class GeminiLiveVoiceSession(
         try { currentPlayer?.pause() } catch (_: Exception) { }
         try { currentPlayer?.flush() } catch (_: Exception) { }
         try { currentPlayer?.release() } catch (_: Exception) { }
+        try { echoCanceler?.release() } catch (_: Exception) { }
+        try { noiseSuppressor?.release() } catch (_: Exception) { }
+        try { automaticGainControl?.release() } catch (_: Exception) { }
+        echoCanceler = null
+        noiseSuppressor = null
+        automaticGainControl = null
         setupComplete = false
     }
 }
