@@ -3,7 +3,8 @@ package com.jarvis.assistant
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.ActivityManager\nimport android.graphics.Color
+import android.app.ActivityManager
+import android.graphics.Color
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
