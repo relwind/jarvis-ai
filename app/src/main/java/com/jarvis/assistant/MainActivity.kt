@@ -1173,9 +1173,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val result = runCatching {
                     val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
                     val localPrompt = buildString {
-                        append("Instructions des compétences pertinentes :\\n")
+                        append("Instructions des compétences pertinentes :\n")
                         append(skillInstructions)
-                        append("\\n\\nDemande de l'utilisateur :\\n")
+                        append("\n\nDemande de l'utilisateur :\n")
                         append(prompt)
                     }
                     LocalLlamaNative.generate(localPrompt, 220)
