@@ -27,6 +27,21 @@ object JarvisSkillRegistry {
                 "Garde le fil des échanges précédents."
         ),
         JarvisSkill(
+            id = "homework_dictation",
+            name = "Compréhension et dictée des devoirs",
+            description = "Comprend les devoirs dictés, remet l'énoncé au propre et demande confirmation avant résolution.",
+            triggers = listOf(
+                "dicter", "dictee", "dictée", "je vais te dicter",
+                "ecoute mon devoir", "écoute mon devoir", "enonce dicte",
+                "énoncé dicté", "je te dicte", "dictation"
+            ),
+            instruction = "COMPRÉHENSION DE DICTÉE : traite le texte comme un énoncé dicté à la voix. " +
+                "Tiens compte des erreurs possibles de reconnaissance vocale, des pauses, des nombres " +
+                "prononcés et des unités. Ne transforme jamais une donnée incertaine en certitude. " +
+                "Aide à reconstituer une consigne claire et fidèle, puis demande confirmation si un passage " +
+                "peut changer le résultat. Ne commence pas une résolution si l'énoncé est manifestement incomplet."
+        ),
+        JarvisSkill(
             id = "homework_solver",
             name = "Devoirs intelligents",
             description = "Comprend, résout et explique les devoirs dans plusieurs matières et niveaux.",
