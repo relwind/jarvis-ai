@@ -8,7 +8,11 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
 import android.os.StatFs
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
@@ -18,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import com.jarvis.assistant.ai.GeminiChatEngine
+import com.openwakeword.OpenWakeWord
 import com.jarvis.assistant.skills.JarvisSkillRegistry
 import com.jarvis.assistant.skills.LocalSkillExecutor
 import org.vosk.LibVosk
@@ -50,6 +55,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var transcriptText: TextView
     private lateinit var deviceInfoText: TextView
     private lateinit var dictationButton: Button
+    private lateinit var wakeButton: Button
     private lateinit var catalogButton: Button
     private lateinit var onlineAiButton: Button
     private lateinit var geminiTestButton: Button
@@ -64,6 +70,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speechService: SpeechService? = null
     private var activeRecognizer: Recognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    private var wakeDetector: OpenWakeWord? = null
+    @Volatile private var wakeEnabled = false
+    @Volatile private var wakeAwaitingCommand = false
+    private var pendingWakeStart = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -90,6 +100,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             textSize = 12f
             setPadding(8, 8, 8, 12)
             text = buildDeviceDiagnostics()
+        }
+        wakeButton = Button(this).apply {
+            text = "ACTIVER « HEY JARVIS »"
+            setOnClickListener { onWakeButtonPressed() }
         }
         dictationButton = Button(this).apply {
             text = "PRÉPARATION…"
@@ -130,6 +144,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(onlineAiButton)
             addView(geminiTestButton)
             addView(ttsTestButton)
+            addView(wakeButton)
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
@@ -338,6 +353,103 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return modelDirectory
     }
 
+    private fun onWakeButtonPressed() {
+        if (wakeEnabled) {
+            wakeEnabled = false
+            wakeAwaitingCommand = false
+            wakeButton.text = "ACTIVER « HEY JARVIS »"
+            statusText.text = "Détection du mot-clé désactivée."
+            audioStopExecutor.execute { wakeDetector?.stop() }
+            return
+        }
+        if (model == null || !ttsReady) {
+            statusText.text = "Attends que le modèle français et la voix soient prêts."
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingWakeStart = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
+            return
+        }
+        startWakeDetection()
+    }
+
+    private fun startWakeDetection() {
+        if (!wakeEnabled && speechService != null) return
+        try {
+            if (wakeDetector == null) {
+                wakeDetector = OpenWakeWord.Builder(this)
+                    .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
+                    .setThreshold(0.5f)
+                    .setDebounceMs(2500L)
+                    .build()
+            }
+            wakeEnabled = true
+            wakeAwaitingCommand = false
+            wakeButton.text = "DÉSACTIVER « HEY JARVIS »"
+            statusText.text = "En veille locale : prononce « Hey Jarvis »."
+            wakeDetector?.start {
+                if (!wakeEnabled || wakeAwaitingCommand || speechService != null) return@start
+                wakeAwaitingCommand = true
+                statusText.text = "Mot-clé détecté. Je prépare le microphone…"
+                audioStopExecutor.execute {
+                    try {
+                        wakeDetector?.stop()
+                    } finally {
+                        runOnUiThread {
+                            if (destroyed || !wakeEnabled) return@runOnUiThread
+                            vibrateForWake()
+                            if (!speakText("Oui, je t'écoute.", "wake-ack")) {
+                                startDictation()
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            wakeEnabled = false
+            wakeButton.text = "RÉESSAYER « HEY JARVIS »"
+            statusText.text = "Détection impossible : " + (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateForWake() {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                getSystemService(VIBRATOR_SERVICE) as Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(100, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                vibrator.vibrate(100)
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun pauseWakeForDictation(onPaused: () -> Unit) {
+        if (wakeDetector == null || !wakeEnabled) {
+            onPaused()
+            return
+        }
+        wakeAwaitingCommand = true
+        audioStopExecutor.execute {
+            try {
+                wakeDetector?.stop()
+            } finally {
+                runOnUiThread { if (!destroyed) onPaused() }
+            }
+        }
+    }
+
+    private fun resumeWakeDetectionAfterSpeech() {
+        if (!wakeEnabled || destroyed || speechService != null) return
+        wakeAwaitingCommand = false
+        startWakeDetection()
+    }
+
     private fun onDictationButtonPressed() {
         if (speechService != null) {
             stopDictation(byVoice = false)
@@ -351,7 +463,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_PERMISSION_REQUEST)
             return
         }
-        startDictation()
+        pauseWakeForDictation { startDictation() }
     }
 
     private fun startDictation() {
@@ -747,7 +859,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == AUDIO_PERMISSION_REQUEST) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startDictation()
+                if (pendingWakeStart) {
+                    pendingWakeStart = false
+                    startWakeDetection()
+                } else {
+                    startDictation()
+                }
             } else {
                 statusText.text = "Autorisation du microphone refusée."
             }
@@ -762,6 +879,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         val engine = textToSpeech ?: return
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) { }
+            override fun onDone(utteranceId: String?) {
+                runOnUiThread {
+                    if (destroyed || !wakeEnabled) return@runOnUiThread
+                    if (utteranceId == "wake-ack") {
+                        startDictation()
+                    } else if (wakeAwaitingCommand && speechService == null) {
+                        resumeWakeDetectionAfterSpeech()
+                    }
+                }
+            }
+            @Deprecated("Deprecated in Android")
+            override fun onError(utteranceId: String?) {
+                runOnUiThread {
+                    if (!destroyed && wakeEnabled && utteranceId == "wake-ack") startDictation()
+                }
+            }
+        })
         val languageResult = engine.setLanguage(Locale.FRENCH)
         when (languageResult) {
             TextToSpeech.LANG_MISSING_DATA -> ttsStatusMessage = "Les données de la voix française manquent. Installe le français dans les paramètres de synthèse vocale Android."
@@ -821,6 +957,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         destroyed = true
         val service = speechService
+        wakeEnabled = false
+        try { wakeDetector?.release() } catch (_: Exception) { }
+        wakeDetector = null
         try { service?.cancel() } catch (_: Exception) { }
         releaseSpeechResources(service)
         worker.shutdownNow()
