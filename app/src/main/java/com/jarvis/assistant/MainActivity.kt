@@ -115,6 +115,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var voiceRestartAttempts = 0
     private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val liveConnectionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val transcript = StringBuilder()
@@ -581,7 +582,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
         else startService(serviceIntent)
 
-        worker.execute {
+        liveConnectionExecutor.execute {
             try {
                 val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
                 runOnUiThread {
@@ -1360,6 +1361,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { service?.cancel() } catch (_: Exception) { }
         releaseSpeechResources(service)
         worker.shutdownNow()
+        liveConnectionExecutor.shutdownNow()
         audioStopExecutor.shutdownNow()
         try { model?.close() } catch (_: Exception) { }
         model = null
