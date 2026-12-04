@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PcmAudioCapture(
     private val onFrame: (ShortArray) -> Unit,
+    private val onError: (Throwable) -> Unit = {},
     private val sampleRate: Int = 16_000,
 ) : Closeable {
     private val running = AtomicBoolean(false)
@@ -68,7 +69,7 @@ class PcmAudioCapture(
             } catch (error: Throwable) {
                 if (running.get()) {
                     running.set(false)
-                    throw error
+                    onError(error)
                 }
             }
         }, "Jarvis-PcmCapture").apply {
