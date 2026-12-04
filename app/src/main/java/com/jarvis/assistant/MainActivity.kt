@@ -954,6 +954,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { recognizer?.close() } catch (_: Exception) { }
     }
 
+    override fun onPause() {
+        if (wakeEnabled) {
+            wakeEnabled = false
+            wakeAwaitingCommand = false
+            audioStopExecutor.execute { wakeDetector?.stop() }
+            if (::wakeButton.isInitialized) wakeButton.text = "ACTIVER « HEY JARVIS »"
+            if (::statusText.isInitialized) statusText.text = "Veille arrêtée car JARVIS passe en arrière-plan. L'écoute permanente viendra avec le service dédié."
+        }
+        super.onPause()
+    }
+
     override fun onDestroy() {
         destroyed = true
         val service = speechService
