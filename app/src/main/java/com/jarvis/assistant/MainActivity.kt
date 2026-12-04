@@ -129,12 +129,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                     }
                     VoiceSessionService.EVENT_INTERIM_INPUT -> {
-                        transcriptText.text = "TOI : $message"
+                        statusText.text = "Je t'écoute : $message"
                     }
                     VoiceSessionService.EVENT_INPUT -> {
-                        val previous = transcriptText.text.toString()
-                        val cleanPrevious = previous.takeIf { it.isNotBlank() && !it.startsWith("TOI :") }
-                        transcriptText.text = listOfNotNull(cleanPrevious, "TOI : $message").joinToString("\\n")
+                        transcriptText.append("\\nTOI : $message")
+                        statusText.text = "JARVIS t'écoute. Parle naturellement."
                     }
                     VoiceSessionService.EVENT_OUTPUT -> transcriptText.append("\\nJARVIS : $message")
                     VoiceSessionService.EVENT_TURN -> setOrbState("listening")
