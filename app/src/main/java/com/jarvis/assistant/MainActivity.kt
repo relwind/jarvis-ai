@@ -30,7 +30,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import com.jarvis.assistant.ai.GeminiChatEngine
-import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import com.openwakeword.OpenWakeWord
 import com.jarvis.assistant.skills.JarvisSkillRegistry
 import com.jarvis.assistant.skills.LocalSkillExecutor
@@ -142,7 +141,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var voiceRestartAttempts = 0
     private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val liveConnectionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val transcript = StringBuilder()
