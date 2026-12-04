@@ -32,7 +32,7 @@ object IntelligentSearchSkill {
         val prefix = prefixes.firstOrNull { normalized.startsWith(it) } ?: return null
         val raw = value.trim()
         val start = raw.indexOf(prefix, ignoreCase = true)
-        val query = if (start >= 0) raw.substring(start + prefix.length).trim(' ', ':', ',', '.', '?') else raw
+        val query = raw.drop(prefix.length).trim(' ', ':', ',', '.', '?')
         return query.takeIf { it.length >= 3 }?.take(180)
             ?: throw IllegalArgumentException("Précise le sujet que tu veux rechercher.")
     }
@@ -78,10 +78,19 @@ object IntelligentSearchSkill {
     }
 
     private fun normalizeResultUrl(raw: String): String? {
-        val candidate = runCatching { java.net.URI(raw) }.getOrNull() ?: return null
+        var candidate = runCatching { java.net.URI(raw) }.getOrNull() ?: return null
+        val host = candidate.host?.lowercase().orEmpty()
+        if (host == "duckduckgo.com" || host.endsWith(".duckduckgo.com")) {
+            val redirect = candidate.rawQuery.orEmpty().split("&")
+                .firstOrNull { it.startsWith("uddg=") }
+                ?.substringAfter("uddg=")
+                ?.let { runCatching { java.net.URLDecoder.decode(it, StandardCharsets.UTF_8.name()) }.getOrNull() }
+                ?: return null
+            candidate = runCatching { java.net.URI(redirect) }.getOrNull() ?: return null
+        }
         if (candidate.scheme !in listOf("http", "https")) return null
-        val host = candidate.host?.lowercase() ?: return null
-        if (host == "duckduckgo.com" || host.endsWith(".duckduckgo.com")) return null
+        val finalHost = candidate.host?.lowercase() ?: return null
+        if (finalHost == "duckduckgo.com" || finalHost.endsWith(".duckduckgo.com")) return null
         return candidate.toASCIIString().take(1500)
     }
 
