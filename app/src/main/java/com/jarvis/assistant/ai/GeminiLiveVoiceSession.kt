@@ -153,7 +153,7 @@ class GeminiLiveVoiceSession(
     private fun createSetupMessage(): JSONObject {
         val enabledSkills = com.jarvis.assistant.skills.JarvisSkillRegistry.all()
             .filter { com.jarvis.assistant.skills.JarvisSkillRegistry.isEnabled(it.id) }
-        val skillInstructions = enabledSkills.joinToString("\\n\\n") {
+        val skillInstructions = enabledSkills.joinToString("\n\n") {
             "COMPÉTENCE ${it.name} : ${it.instruction}"
         }
         val instruction = """
