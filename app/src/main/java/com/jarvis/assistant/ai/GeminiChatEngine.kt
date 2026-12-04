@@ -7,7 +7,6 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
@@ -39,13 +38,15 @@ class GeminiChatEngine(
                     ?: throw IllegalStateException("Clé Gemini absente.")
 
                 val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
-                    model + ":generateContent?key=" + URLEncoder.encode(key, "UTF-8")
+                    model + ":generateContent"
                 val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15000
                     readTimeout = 60000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    // L'authentification passe dans l'en-tête, jamais dans l'URL.
+                    setRequestProperty("x-goog-api-key", key)
                 }
 
                 try {
