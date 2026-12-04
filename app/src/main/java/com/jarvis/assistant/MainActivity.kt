@@ -106,13 +106,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val abis = Build.SUPPORTED_ABIS.joinToString(", ")
         val abi64 = Build.SUPPORTED_64_BIT_ABIS.joinToString(", ").ifBlank { "aucun" }
 
-        return "DIAGNOSTIC POUR LE CERVEAU LOCAL\\n" +
-            "Téléphone : ${Build.MANUFACTURER} ${Build.MODEL}\\n" +
-            "Android : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\\n" +
-            "Architectures : $abis\\n" +
-            "Architecture 64 bits : $abi64\\n" +
-            "RAM totale : ${totalRamMb} Mo | disponible : ${freeRamMb} Mo\\n" +
-            "Mémoire autorisée par Android pour l'application : ${activityManager.memoryClass} Mo\\n" +
+        return "DIAGNOSTIC POUR LE CERVEAU LOCAL\n" +
+            "Téléphone : ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+            "Android : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+            "Architectures : $abis\n" +
+            "Architecture 64 bits : $abi64\n" +
+            "RAM totale : ${totalRamMb} Mo | disponible : ${freeRamMb} Mo\n" +
+            "Mémoire autorisée par Android pour l'application : ${activityManager.memoryClass} Mo\n" +
             "Stockage disponible : ${availableStorageMb} Mo"
     }
 
