@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# Keep only the newest build; native llama.cpp compilation is resource intensive.
+concurrency:
+  group: jarvis-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-debug:
     runs-on: ubuntu-latest
