@@ -8,29 +8,46 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import com.jarvis.assistant.ai.GeminiLiveVoiceSession
+import org.json.JSONObject
+import java.text.Normalizer
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Keeps an explicitly started voice session in the foreground while the user
- * temporarily switches apps. Audio recognition remains owned by MainActivity
- * in this first integration; the service provides Android's foreground
- * microphone-session lifetime and a persistent stop control.
+ * Owns the complete Live voice session independently of MainActivity.
+ * The foreground service keeps microphone capture and playback alive while
+ * the user switches apps or locks the screen.
  */
 class VoiceSessionService : Service() {
     companion object {
         const val ACTION_START = "com.jarvis.assistant.voice.START"
         const val ACTION_STOP = "com.jarvis.assistant.voice.STOP"
         const val ACTION_STOP_SESSION = "com.jarvis.assistant.voice.STOP_SESSION"
+        const val ACTION_EVENT = "com.jarvis.assistant.voice.EVENT"
+        const val EXTRA_TYPE = "event_type"
+        const val EXTRA_MESSAGE = "event_message"
+        const val EVENT_STATUS = "status"
+        const val EVENT_INPUT = "input"
+        const val EVENT_OUTPUT = "output"
+        const val EVENT_TURN = "turn"
+        const val EVENT_ERROR = "error"
+        @Volatile var isRunning: Boolean = false
+            private set
         private const val CHANNEL_ID = "jarvis_voice_session"
         private const val NOTIFICATION_ID = 4102
     }
+
+    private val tokenExecutor = Executors.newSingleThreadExecutor()
+    private val starting = AtomicBoolean(false)
+    @Volatile private var liveSession: GeminiLiveVoiceSession? = null
 
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Écoute de JARVIS",
-                NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID, "Écoute de JARVIS", NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Indique lorsque JARVIS est en session vocale."
                 setShowBadge(false)
@@ -41,40 +58,131 @@ class VoiceSessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopVoiceSession("Session arrêtée.")
             return START_NOT_STICKY
         }
 
+        startForeground(NOTIFICATION_ID, buildNotification())
+        isRunning = true
+        if (starting.compareAndSet(false, true) && liveSession == null) {
+            emit(EVENT_STATUS, "Connexion sécurisée à JARVIS Live…")
+            tokenExecutor.execute {
+                try {
+                    val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
+                    if (!isRunning) return@execute
+                    val session = GeminiLiveVoiceSession(
+                        applicationContext,
+                        object : GeminiLiveVoiceSession.Listener {
+                            override fun onStatus(message: String) {
+                                emit(EVENT_STATUS, message)
+                                updateNotification(message)
+                            }
+
+                            override fun onInputTranscript(text: String) {
+                                emit(EVENT_INPUT, text)
+                                if (isSleepCommand(text)) stopVoiceSession("JARVIS est en veille.")
+                            }
+
+                            override fun onOutputTranscript(text: String) {
+                                emit(EVENT_OUTPUT, text)
+                            }
+
+                            override fun onTurnComplete() {
+                                emit(EVENT_TURN, "")
+                            }
+
+                            override fun onError(message: String) {
+                                emit(EVENT_ERROR, message)
+                                stopVoiceSession(message)
+                            }
+                        },
+                        modelName
+                    )
+                    liveSession = session
+                    if (isRunning) session.start(token) else session.stop()
+                } catch (error: Exception) {
+                    emit(EVENT_ERROR, error.message ?: "Impossible de démarrer JARVIS Live.")
+                    stopVoiceSession(error.message ?: "Connexion impossible.")
+                } finally {
+                    starting.set(false)
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun buildNotification(message: String = "Tu peux changer d'application."): Notification {
         val stopIntent = Intent(this, VoiceSessionService::class.java).setAction(ACTION_STOP)
         val pendingStop = PendingIntent.getService(
             this, 4103, stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-        }.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("JARVIS est à l'écoute")
-            .setContentText("Tu peux changer d'application. Appuie sur Arrêter pour fermer la session.")
+        }
+        return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("JARVIS — conversation active")
+            .setContentText(message.take(110))
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Arrêter JARVIS", pendingStop)
             .build()
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun updateNotification(message: String) {
+        if (!isRunning) return
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification(message))
+    }
+
+    private fun emit(type: String, message: String) {
+        sendBroadcast(
+            Intent(ACTION_EVENT)
+                .setPackage(packageName)
+                .putExtra(EXTRA_TYPE, type)
+                .putExtra(EXTRA_MESSAGE, message)
+        )
+    }
+
+    private fun isSleepCommand(text: String): Boolean {
+        val normalized = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace("\\p{Mn}+".toRegex(), "")
+            .replace("[^a-z0-9 ]".toRegex(), " ")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+        return normalized.contains("jarvis dors") ||
+            normalized.contains("fin de conversation") ||
+            normalized == "arrete jarvis" ||
+            normalized == "stop jarvis"
+    }
+
+    private fun stopVoiceSession(message: String) {
+        if (!isRunning && liveSession == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
         }
-        return START_NOT_STICKY
+        isRunning = false
+        starting.set(false)
+        val session = liveSession
+        liveSession = null
+        try { session?.stop() } catch (_: Exception) { }
+        emit(EVENT_STATUS, message)
+        sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        starting.set(false)
+        try { liveSession?.stop() } catch (_: Exception) { }
+        liveSession = null
+        tokenExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
