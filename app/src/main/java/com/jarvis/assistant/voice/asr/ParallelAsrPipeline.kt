@@ -4,6 +4,8 @@ import java.io.Closeable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 /**
@@ -28,6 +30,14 @@ class ParallelAsrPipeline(
     private val capture = PcmAudioCapture(::onAudioFrame, onError = { error -> onError(error.message ?: error.javaClass.simpleName) }, sampleRate = sampleRate)
 
     @Volatile private var closed = false
+    private val fatalErrorReported = AtomicBoolean(false)
+
+    private fun reportFatalError(message: String) {
+        if (closed || !fatalErrorReported.compareAndSet(false, true)) return
+        // Stop taking microphone frames immediately; the service owns fallback/restart.
+        runCatching { capture.stop() }
+        onError(message)
+    }
     private var speechStarted = false
     private var silenceSamples = 0
 
@@ -46,12 +56,19 @@ class ParallelAsrPipeline(
 
         // Sherpa receives every frame, in order, from its own single-thread queue.
         val sherpaFrame = frame.copyOf()
-        sherpaExecutor.execute {
-            try {
-                sherpa.acceptPcm16(sherpaFrame)
-            } catch (error: Throwable) {
-                onError("Sherpa-ONNX : ${error.message ?: error.javaClass.simpleName}")
+        try {
+            sherpaExecutor.execute {
+                if (closed || fatalErrorReported.get()) return@execute
+                try {
+                    sherpa.acceptPcm16(sherpaFrame)
+                } catch (error: Throwable) {
+                    reportFatalError("Sherpa-ONNX : ${error.message ?: error.javaClass.simpleName}")
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            // close() may race the final AudioRecord callback; that frame is discarded.
+            if (!closed) reportFatalError("La file de traitement vocal est indisponible.")
+            return
         }
 
         val rms = sqrt(frame.sumOf { sample ->
@@ -113,16 +130,16 @@ class ParallelAsrPipeline(
         }, whisperExecutor)
 
         sherpaResult.thenCombineAsync(whisperResult, { s, w ->
+            if (closed || fatalErrorReported.get()) return@thenCombineAsync
             val fused = TranscriptFusion.combine(s, w)
             if (fused.needsRepeat || fused.text.isNullOrBlank()) {
                 onNeedsRepeat(fused.reason)
-                if (!closed) start()
+                if (!closed && !fatalErrorReported.get()) start()
             } else {
                 onTranscript(fused.text)
             }
         }, callbackExecutor).exceptionally { error ->
-            onError("Reconnaissance vocale : ${error.cause?.message ?: error.message ?: "erreur inconnue"}")
-            if (!closed) runCatching { start() }
+            reportFatalError("Reconnaissance vocale : ${error.cause?.message ?: error.message ?: "erreur inconnue"}")
             null
         }
     }
