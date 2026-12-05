@@ -70,10 +70,21 @@ class PcmAudioCapture(
                     }
                 }
             } catch (error: Throwable) {
-                if (running.get() && generation == sessionGeneration) {
-                    running.set(false)
-                    onError(error)
+                var reportError = false
+                synchronized(this@PcmAudioCapture) {
+                    if (running.get() && generation == sessionGeneration) {
+                        running.set(false)
+                        reportError = true
+                    }
+                    // Release only if this reader still owns the recorder. If stop()
+                    // already detached it, stop() is responsible for releasing it.
+                    if (recorder === audioRecord) {
+                        recorder = null
+                        runCatching { audioRecord.release() }
+                    }
+                    if (worker === Thread.currentThread()) worker = null
                 }
+                if (reportError) onError(error)
             }
         }, "Jarvis-PcmCapture").apply {
             priority = Thread.MAX_PRIORITY
