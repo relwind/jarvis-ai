@@ -39,22 +39,22 @@ object AsrModelInstaller {
         ModelFile(
             "encoder-epoch-29-avg-9-with-averaged-model.int8.onnx",
             "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/$SHERPA_REVISION/encoder-epoch-29-avg-9-with-averaged-model.int8.onnx",
-            100_000_000L, "sherpa-fr"
+            125_000_000L, "sherpa-fr"
         ),
         ModelFile(
             "decoder-epoch-29-avg-9-with-averaged-model.onnx",
             "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/$SHERPA_REVISION/decoder-epoch-29-avg-9-with-averaged-model.onnx",
-            1_000_000L, "sherpa-fr"
+            1_250_000L, "sherpa-fr"
         ),
         ModelFile(
             "joiner-epoch-29-avg-9-with-averaged-model.onnx",
             "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/$SHERPA_REVISION/joiner-epoch-29-avg-9-with-averaged-model.onnx",
-            700_000L, "sherpa-fr"
+            250_000L, "sherpa-fr"
         ),
         ModelFile(
             "tokens.txt",
             "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/$SHERPA_REVISION/tokens.txt",
-            1_000L, "sherpa-fr"
+            4_500L, "sherpa-fr"
         ),
         ModelFile(
             "whisper-tiny.bin",
