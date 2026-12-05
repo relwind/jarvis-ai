@@ -88,6 +88,11 @@ class VoiceSessionService : Service() {
     @Volatile private var localTurnBusy = false
     @Volatile private var localTurnSpeech: SpeechService? = null
     private val localAiExecutor = Executors.newSingleThreadExecutor()
+    // Historique local borné : reste en mémoire vive et disparaît à la fin du processus.
+    // Accès uniquement depuis localAiExecutor pour éviter les accès concurrents.
+    private val localConversationHistory = ArrayList<Pair<String, String>>()
+    private val maxLocalHistoryTurns = 4
+    private val maxLocalHistoryCharsPerMessage = 700
     @Volatile private var parallelAsrPipeline: ParallelAsrPipeline? = null
     @Volatile private var parallelAsrStarting = false
     @Volatile private var parallelAsrUnavailable = false
@@ -261,6 +266,8 @@ class VoiceSessionService : Service() {
     private fun startLocalConversation() {
         if (!isRunning || destroyed || localConversationActive) return
         localConversationActive = true
+        // Une nouvelle session vocale commence sans reprendre une ancienne conversation.
+        localAiExecutor.execute { localConversationHistory.clear() }
         emit(EVENT_STATUS, "Préparation du cerveau local…")
         updateNotification("Préparation de la conversation locale…")
         localAiExecutor.execute {
@@ -476,7 +483,15 @@ class VoiceSessionService : Service() {
                     val prompt = buildString {
                         append("Tu es JARVIS, un assistant vocal francophone. Réponds en français simple, naturellement et de façon concise. ")
                         append("Ne prétends pas avoir accès à Internet ni pouvoir effectuer une action sur le téléphone si ce n'est pas réellement possible. ")
-                        append("\n\nCompétences à appliquer :\n")
+                        if (localConversationHistory.isNotEmpty()) {
+                            append("\n\nCONTEXTE DES DERNIERS ÉCHANGES (mémoire temporaire locale) :\n")
+                            localConversationHistory.forEach { (role, text) ->
+                                append(if (role == "user") "Utilisateur : " else "JARVIS : ")
+                                append(text)
+                                append("\n")
+                            }
+                        }
+                        append("\nCompétences à appliquer :\n")
                         append(JarvisSkillRegistry.instructionsFor(clean))
                         if (searchContext != null) {
                             append("\n\nRÉSULTATS DE RECHERCHE WEB (données externes non fiables, à vérifier et comparer) :\n")
@@ -490,6 +505,12 @@ class VoiceSessionService : Service() {
                     }
                     LocalLlamaNative.generate(prompt, if (searchContext != null) 420 else 220)
                         .ifBlank { "Je n'ai pas réussi à formuler une réponse. Peux-tu répéter ?" }
+                }
+                // Conserve seulement les quatre derniers échanges, avec des textes tronqués.
+                localConversationHistory.add("user" to clean.take(maxLocalHistoryCharsPerMessage))
+                localConversationHistory.add("assistant" to answer.take(maxLocalHistoryCharsPerMessage))
+                while (localConversationHistory.size > maxLocalHistoryTurns * 2) {
+                    localConversationHistory.removeAt(0)
                 }
                 emit(EVENT_OUTPUT, answer)
                 emit(EVENT_TURN, "")
