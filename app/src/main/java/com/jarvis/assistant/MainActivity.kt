@@ -77,7 +77,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var geminiTestButton: Button
     private lateinit var localModelButton: Button
     private lateinit var asrModelsButton: Button
-    private lateinit var ttsTestButton: Button
+    private lateinit var accessibilityButton: Button
+    private lateinit var ttsTestButton
     private lateinit var geminiEngine: GeminiChatEngine
     private var geminiVerified = false
     @Volatile private var ttsReady = false
@@ -301,6 +302,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             actionButton(this)
             setOnClickListener { confirmAsrModelInstall() }
         }
+        accessibilityButton = Button(this).apply {
+            text = if (JarvisAccessibilityService.isEnabled(this@MainActivity)) {
+                "ACCESSIBILITÉ JARVIS — ACTIVÉE"
+            } else {
+                "ACTIVER LE CONTRÔLE AVANCÉ DU TÉLÉPHONE"
+            }
+            actionButton(this)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Contrôle avancé du téléphone")
+                    .setMessage(
+                        "Ce service facultatif permet à JARVIS d'utiliser Retour, Notifications, Paramètres rapides et les commandes Lecture/Pause autorisées. " +
+                        "Il ne collecte pas le texte de l'écran et n'envoie aucune capture. " +
+                        "Android te demandera d'activer le service manuellement. Tu peux le désactiver à tout moment dans les paramètres d'accessibilité."
+                    )
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Ouvrir les paramètres") { _, _ ->
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } catch (_: Exception) {
+                            statusText.text = "Impossible d'ouvrir les paramètres d'accessibilité."
+                        }
+                    }
+                    .show()
+            }
+        }
         ttsTestButton = Button(this).apply {
             text = "Tester la voix française"
             actionButton(this)
@@ -373,6 +400,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     addView(geminiTestButton)
                     addGap(this, 16)
                     addView(sectionTitle("VOIX ET COMPÉTENCES"))
+                    addView(accessibilityButton)
+                    addGap(this, 8)
                     addView(ttsTestButton)
                     addGap(this, 8)
                     addView(dictationButton)
@@ -1787,6 +1816,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onResume() {
         super.onResume()
+        if (::accessibilityButton.isInitialized) {
+            accessibilityButton.text = if (JarvisAccessibilityService.isEnabled(this)) {
+                "ACCESSIBILITÉ JARVIS — ACTIVÉE"
+            } else {
+                "ACTIVER LE CONTRÔLE AVANCÉ DU TÉLÉPHONE"
+            }
+        }
         if (VoiceSessionService.isServiceActive) {
             wakeEnabled = VoiceSessionService.isRunning
             conversationMode = VoiceSessionService.isRunning
