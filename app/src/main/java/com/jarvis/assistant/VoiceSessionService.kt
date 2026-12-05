@@ -343,8 +343,10 @@ class VoiceSessionService : Service() {
                         if (localTtsReady && isRunning && localConversationActive) startLocalListening()
                     }
                 }
-                emit(EVENT_STATUS, "Cerveau local prêt. Tu peux parler naturellement.")
-                updateNotification("Conversation locale active — parle à JARVIS.")
+                // Qwen is loaded, but TTS initialization is asynchronous. Do not
+                // announce a ready conversation until startLocalListening() succeeds.
+                emit(EVENT_STATUS, "Cerveau Qwen chargé. Initialisation de la voix française…")
+                updateNotification("Initialisation de la voix et du microphone…")
             } catch (error: Exception) {
                 localConversationActive = false
                 isRunning = false
