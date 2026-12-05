@@ -63,7 +63,9 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
     // Profil prudent pour les téléphones Android à mémoire limitée.
     // Le contexte plus court réduit le pic RAM pendant chaque tour.
     context_params.n_ctx = 1024;
-    context_params.n_batch = 128;
+    // n_batch doit pouvoir accepter le prompt complet (jusqu'à 800 tokens).
+    // n_ubatch conserve un prétraitement par petits lots pour limiter la RAM.
+    context_params.n_batch = 1024;
     context_params.n_ubatch = 128;
     context_params.n_threads = 2;
     context_params.n_threads_batch = 2;
