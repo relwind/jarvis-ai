@@ -307,10 +307,11 @@ class VoiceSessionService : Service() {
                                         }
                                         @Deprecated("Deprecated in Android")
                                         override fun onError(utteranceId: String?) {
-                                            if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
-                                                emit(EVENT_STATUS, "La voix a rencontré un problème. Je reprends l'écoute.")
-                                                startLocalListening()
-                                            }
+                                            recoverAfterTtsError(utteranceId)
+                                        }
+
+                                        override fun onError(utteranceId: String?, errorCode: Int) {
+                                            recoverAfterTtsError(utteranceId)
                                         }
                                     })
                                     if (localTtsReady) {
@@ -576,6 +577,14 @@ class VoiceSessionService : Service() {
                 starting.set(false)
                 localTurnBusy = false
             }
+        }
+    }
+
+    /** Recover from both legacy and API-21+ Android TTS error callbacks. */
+    private fun recoverAfterTtsError(utteranceId: String?) {
+        if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
+            emit(EVENT_STATUS, "La voix a rencontré un problème. Je reprends l'écoute.")
+            startLocalListening()
         }
     }
 
