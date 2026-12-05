@@ -97,6 +97,9 @@ class VoiceSessionService : Service() {
     @Volatile private var parallelAsrPipeline: ParallelAsrPipeline? = null
     @Volatile private var parallelAsrStarting = false
     @Volatile private var parallelAsrUnavailable = false
+    // Prevent an unavailable microphone from creating an endless restart loop.
+    @Volatile private var localListenStartFailures = 0
+    private val maxLocalListenStartFailures = 3
 
     override fun onCreate() {
         super.onCreate()
@@ -385,6 +388,7 @@ class VoiceSessionService : Service() {
         if (existingPipeline != null) {
             try {
                 existingPipeline.start()
+                localListenStartFailures = 0
                 emit(EVENT_STATUS, "JARVIS écoute avec Sherpa-ONNX et Whisper.cpp en parallèle.")
                 updateNotification("Écoute locale à deux moteurs.")
             } catch (error: Exception) {
@@ -450,6 +454,7 @@ class VoiceSessionService : Service() {
                         parallelAsrPipeline = pipeline
                         try {
                             pipeline.start()
+                            localListenStartFailures = 0
                             emit(EVENT_STATUS, "Deux moteurs vocaux locaux actifs. Tu peux parler naturellement.")
                             updateNotification("Écoute locale Sherpa + Whisper active.")
                         } catch (error: Exception) {
@@ -514,11 +519,19 @@ class VoiceSessionService : Service() {
                     if (isCurrentSession() && !localTurnBusy) restartLocalListening(speech)
                 }
             })
+            localListenStartFailures = 0
             emit(EVENT_STATUS, "JARVIS t'écoute. Parle naturellement.")
             updateNotification("J'écoute — conversation locale.")
         } catch (error: Exception) {
-            emit(EVENT_ERROR, "Micro local indisponible : ${error.message ?: error.javaClass.simpleName}")
-            restartLocalListening(null)
+            localListenStartFailures += 1
+            val detail = error.message ?: error.javaClass.simpleName
+            if (localListenStartFailures >= maxLocalListenStartFailures) {
+                stopVoiceService("Microphone indisponible après $maxLocalListenStartFailures tentatives : $detail. Vérifie l'autorisation et ferme les applications qui utilisent le micro, puis réessaie.")
+            } else {
+                emit(EVENT_STATUS, "Micro local indisponible (tentative $localListenStartFailures/$maxLocalListenStartFailures) : $detail. Nouvelle tentative…")
+                updateNotification("Nouvelle tentative d'accès au microphone…")
+                restartLocalListening(null)
+            }
         }
     }
 
