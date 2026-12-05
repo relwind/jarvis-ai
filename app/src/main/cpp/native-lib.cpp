@@ -60,11 +60,13 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
     if (loaded_model == nullptr) return env->NewStringUTF("Aucun modèle local n'est chargé.");
 
     llama_context_params context_params = llama_context_default_params();
-    context_params.n_ctx = 2048;
-    context_params.n_batch = 512;
-    context_params.n_ubatch = 512;
-    context_params.n_threads = 4;
-    context_params.n_threads_batch = 4;
+    // Profil prudent pour les téléphones Android à mémoire limitée.
+    // Le contexte plus court réduit le pic RAM pendant chaque tour.
+    context_params.n_ctx = 1024;
+    context_params.n_batch = 128;
+    context_params.n_ubatch = 128;
+    context_params.n_threads = 2;
+    context_params.n_threads_batch = 2;
 
     llama_context * ctx = llama_init_from_model(loaded_model, context_params);
     if (ctx == nullptr) return env->NewStringUTF("Mémoire insuffisante pour démarrer le cerveau local.");
@@ -103,14 +105,14 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
             formatted_prompt = "System: Tu es JARVIS, assistant personnel. Réponds en français simple.\nUser: " + prompt + "\nAssistant:";
         }
 
-        std::vector<llama_token> tokens(4096);
+        std::vector<llama_token> tokens(8192);
         const int32_t token_count = llama_tokenize(
             vocab, formatted_prompt.c_str(), static_cast<int32_t>(formatted_prompt.size()),
             tokens.data(), static_cast<int32_t>(tokens.size()), true, true
         );
-        if (token_count <= 0 || token_count > 512) {
+        if (token_count <= 0 || token_count > 896) {
             llama_free(ctx);
-            return env->NewStringUTF("La demande est trop longue pour le modèle local (limite actuelle : 512 tokens d'entrée).");
+            return env->NewStringUTF("La conversation dépasse la mémoire de contexte locale. Raccourcis la demande ou démarre une nouvelle discussion.");
         }
 
         llama_batch batch = llama_batch_get_one(tokens.data(), token_count);
@@ -124,7 +126,7 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
 
         const llama_token eos = llama_vocab_eos(vocab);
         const llama_token eot = llama_vocab_eot(vocab);
-        const int limit = std::max(1, std::min(static_cast<int>(max_tokens), 256));
+        const int limit = std::max(1, std::min(static_cast<int>(max_tokens), 160));
         for (int i = 0; i < limit; ++i) {
             const llama_token token = llama_sampler_sample(sampler, ctx, -1);
             llama_sampler_accept(sampler, token);
