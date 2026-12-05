@@ -58,7 +58,7 @@ class PcmAudioCapture(
             throw error
         }
 
-        worker = Thread({
+        val captureThread = Thread({
             val buffer = ShortArray(1_600) // 100 ms at 16 kHz
             try {
                 while (running.get() && generation == sessionGeneration) {
@@ -88,7 +88,19 @@ class PcmAudioCapture(
             }
         }, "Jarvis-PcmCapture").apply {
             priority = Thread.MAX_PRIORITY
-            start()
+        }
+        // Publish the thread before starting it so even a very fast failure can
+        // clear the correct worker reference.
+        worker = captureThread
+        try {
+            captureThread.start()
+        } catch (error: Throwable) {
+            running.set(false)
+            if (recorder === audioRecord) recorder = null
+            if (worker === captureThread) worker = null
+            runCatching { audioRecord.stop() }
+            runCatching { audioRecord.release() }
+            throw error
         }
     }
 
