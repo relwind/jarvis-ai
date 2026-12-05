@@ -78,7 +78,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var localModelButton: Button
     private lateinit var asrModelsButton: Button
     private lateinit var accessibilityButton: Button
-    private lateinit var ttsTestButton
+    private lateinit var ttsTestButton: Button
     private lateinit var geminiEngine: GeminiChatEngine
     private var geminiVerified = false
     @Volatile private var ttsReady = false
