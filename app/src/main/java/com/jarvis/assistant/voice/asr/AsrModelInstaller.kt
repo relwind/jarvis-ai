@@ -54,7 +54,7 @@ object AsrModelInstaller {
         ModelFile(
             "tokens.txt",
             "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/$SHERPA_REVISION/tokens.txt",
-            10_000L, "sherpa-fr"
+            1_000L, "sherpa-fr"
         ),
         ModelFile(
             "whisper-tiny.bin",
