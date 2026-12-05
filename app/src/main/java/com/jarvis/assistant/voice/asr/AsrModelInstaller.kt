@@ -116,7 +116,7 @@ object AsrModelInstaller {
                     }
                     connection.connect()
                     val response = connection.responseCode
-                    if (response == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE && temporary.isFile) {
+                    if (response == 416 && temporary.isFile) {
                         // A stale/corrupt partial file can point beyond the server's
                         // current object. Remove it and retry once from byte zero.
                         check(temporary.delete()) {
