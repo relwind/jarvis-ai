@@ -132,12 +132,14 @@ object JarvisSkillRegistry {
             triggers = listOf(
                 "ouvre", "ouvrir", "lance", "lancer", "demarre", "demarrer",
                 "ouvre l application", "ouvre les parametres", "ouvre le wifi",
-                "ouvre le bluetooth"
+                "ouvre le bluetooth", "augmente le volume", "baisse le volume",
+                "diminue le volume", "coupe le son", "remets le son",
+                "retour accueil", "retour a l accueil", "ecran d accueil"
             ),
-            instruction = "CONTRÔLE DU TÉLÉPHONE : pour ouvrir une application, utilise l'action locale disponible. " +
-                "Ne prétends jamais avoir ouvert une application si l'exécution n'a pas confirmé le lancement. " +
-                "N'effectue aucune action sensible (envoi, suppression, achat, paiement ou modification de compte) sans confirmation explicite. " +
-                "Si l'application demandée est ambiguë ou absente, demande une précision ou explique qu'elle n'est pas installée."
+            instruction = "CONTRÔLE DU TÉLÉPHONE : utilise uniquement les actions Android locales explicitement disponibles : ouvrir une application, ouvrir un écran de réglages, régler le volume multimédia ou revenir à l'accueil. " +
+                "Ne prétends jamais avoir effectué une action si l'exécution locale ne l'a pas confirmée. " +
+                "Les changements sensibles (envoi, suppression, achat, paiement, compte, réseau ou sécurité) exigent une confirmation et ne doivent pas être improvisés. " +
+                "Si une action n'est pas prise en charge, explique clairement sa limite et propose d'ouvrir le réglage Android correspondant."
         ),
         JarvisSkill(
             id = "intelligent_search",
