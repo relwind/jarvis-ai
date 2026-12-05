@@ -134,12 +134,17 @@ object JarvisSkillRegistry {
                 "ouvre l application", "ouvre les parametres", "ouvre le wifi",
                 "ouvre le bluetooth", "augmente le volume", "baisse le volume",
                 "diminue le volume", "coupe le son", "remets le son",
-                "retour accueil", "retour a l accueil", "ecran d accueil"
+                "retour accueil", "retour a l accueil", "ecran d accueil",
+                "retour", "reviens en arriere", "affiche les notifications",
+                "ouvre les notifications", "parametres rapides", "mets la video en pause",
+                "pause la video", "pause la musique", "reprends la video",
+                "reprends la musique", "reprends la lecture"
             ),
-            instruction = "CONTRÔLE DU TÉLÉPHONE : utilise uniquement les actions Android locales explicitement disponibles : ouvrir une application, ouvrir un écran de réglages, régler le volume multimédia ou revenir à l'accueil. " +
+            instruction = "CONTRÔLE DU TÉLÉPHONE : utilise uniquement les actions Android locales explicitement disponibles : ouvrir une application, ouvrir un écran de réglages, régler le volume multimédia, revenir à l'accueil ou à l'écran précédent, afficher les notifications et paramètres rapides, et contrôler les boutons Lecture/Pause visibles. " +
+                "Le contrôle avancé exige que l'utilisateur ait activé le service d'accessibilité JARVIS dans Android. " +
                 "Ne prétends jamais avoir effectué une action si l'exécution locale ne l'a pas confirmée. " +
-                "Les changements sensibles (envoi, suppression, achat, paiement, compte, réseau ou sécurité) exigent une confirmation et ne doivent pas être improvisés. " +
-                "Si une action n'est pas prise en charge, explique clairement sa limite et propose d'ouvrir le réglage Android correspondant."
+                "Les actions sensibles (envoi, suppression, achat, paiement, compte, réseau ou sécurité) ne sont jamais déclenchées par une pression générique. " +
+                "Si une action n'est pas prise en charge, explique clairement sa limite."
         ),
         JarvisSkill(
             id = "intelligent_search",
