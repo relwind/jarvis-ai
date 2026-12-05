@@ -29,18 +29,25 @@ object TranscriptFusion {
             )
         }
 
-        val similarity = similarity(normalize(sherpa), normalize(whisper))
+        val normalizedSherpa = normalize(sherpa)
+        val normalizedWhisper = normalize(whisper)
+        val characterAgreement = similarity(normalizedSherpa, normalizedWhisper)
+        val wordAgreement = tokenSimilarity(normalizedSherpa, normalizedWhisper)
+        // Both spelling and word order/content must agree. This prevents a long,
+        // similar-looking sentence from hiding one important word disagreement.
+        val agreement = minOf(characterAgreement, wordAgreement)
+
         return when {
-            similarity >= 0.88f -> Result(
-                chooseReadable(sherpa, whisper), false, similarity,
+            characterAgreement >= 0.88f && wordAgreement >= 0.92f -> Result(
+                chooseReadable(sherpa, whisper), false, agreement,
                 "Les deux moteurs sont d'accord."
             )
-            similarity >= 0.68f -> Result(
-                null, true, similarity,
+            characterAgreement >= 0.68f || wordAgreement >= 0.50f -> Result(
+                null, true, agreement,
                 "Les moteurs diffèrent sur certains mots : une répétition est nécessaire."
             )
             else -> Result(
-                null, true, similarity,
+                null, true, agreement,
                 "Les deux moteurs donnent des phrases trop différentes."
             )
         }
@@ -80,5 +87,30 @@ object TranscriptFusion {
             for (j in previous.indices) previous[j] = current[j]
         }
         return 1f - previous[b.length].toFloat() / maxOf(a.length, b.length)
+    }
+
+    private fun tokenSimilarity(a: String, b: String): Float {
+        if (a == b) return 1f
+        if (a.isBlank() || b.isBlank()) return 0f
+
+        val first = a.split(' ')
+        val second = b.split(' ')
+        val previous = IntArray(second.size + 1) { it }
+        val current = IntArray(second.size + 1)
+
+        for (i in first.indices) {
+            current[0] = i + 1
+            for (j in second.indices) {
+                val cost = if (first[i] == second[j]) 0 else 1
+                current[j + 1] = minOf(
+                    current[j] + 1,
+                    previous[j + 1] + 1,
+                    previous[j] + cost,
+                )
+            }
+            for (j in previous.indices) previous[j] = current[j]
+        }
+
+        return 1f - previous[second.size].toFloat() / maxOf(first.size, second.size)
     }
 }
