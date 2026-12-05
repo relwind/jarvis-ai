@@ -80,7 +80,7 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
                 {"system", "Tu es JARVIS, un assistant personnel utile. Réponds en français simple, clairement et avec des étapes. Pour les exercices, explique le raisonnement et n'invente jamais les données manquantes."},
                 {"user", prompt.c_str()}
             };
-            std::vector<char> chat_buffer(8192, '\\0');
+            std::vector<char> chat_buffer(8192, '\0');
             int32_t formatted_size = llama_chat_apply_template(
                 chat_template, messages, 2, true, chat_buffer.data(), static_cast<int32_t>(chat_buffer.size())
             );
@@ -100,7 +100,7 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
             }
             formatted_prompt.assign(chat_buffer.data(), static_cast<size_t>(formatted_size));
         } else {
-            formatted_prompt = "System: Tu es JARVIS, assistant personnel. Réponds en français simple.\\nUser: " + prompt + "\\nAssistant:";
+            formatted_prompt = "System: Tu es JARVIS, assistant personnel. Réponds en français simple.\nUser: " + prompt + "\nAssistant:";
         }
 
         std::vector<llama_token> tokens(4096);
