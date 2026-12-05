@@ -96,7 +96,9 @@ class ParallelAsrPipeline(
                 }
             }
 
-            val minimumSpeechSamples = sampleRate / 2
+            // Accept short spoken commands (for example "oui", "non" or "dors").
+            // Keep a small minimum to reject taps and isolated microphone noise.
+            val minimumSpeechSamples = sampleRate / 4
             if (completed == null && speechStarted &&
                 silenceSamples >= sampleRate * silenceMs / 1000 &&
                 utterance.size >= minimumSpeechSamples
