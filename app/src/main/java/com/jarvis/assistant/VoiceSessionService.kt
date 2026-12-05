@@ -558,9 +558,10 @@ class VoiceSessionService : Service() {
                 Handler(Looper.getMainLooper()).post {
                     val engine = localTts
                     if (isRunning && localConversationActive && !destroyed && localTtsReady && engine != null) {
-                        engine.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "local-answer")
+                        speakLocalAnswer(engine, answer)
                     } else if (isRunning && localConversationActive && !destroyed) {
                         emit(EVENT_ERROR, "La voix française n'est pas prête. Vérifie le moteur vocal Android.")
+                        restartLocalListening(null)
                     }
                 }
             } catch (error: Exception) {
@@ -568,13 +569,26 @@ class VoiceSessionService : Service() {
                 emit(EVENT_ERROR, message)
                 Handler(Looper.getMainLooper()).post {
                     val engine = localTts
-                    if (localTtsReady && engine != null) engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "local-answer")
+                    if (localTtsReady && engine != null) speakLocalAnswer(engine, message)
                     else restartLocalListening(null)
                 }
             } finally {
                 starting.set(false)
                 localTurnBusy = false
             }
+        }
+    }
+
+    /** Speak on the main thread and recover if Android rejects the utterance synchronously. */
+    private fun speakLocalAnswer(engine: TextToSpeech, text: String) {
+        val result = try {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "local-answer")
+        } catch (error: Exception) {
+            TextToSpeech.ERROR
+        }
+        if (result == TextToSpeech.ERROR) {
+            emit(EVENT_ERROR, "Android n'a pas pu démarrer la réponse vocale. Je reprends l'écoute.")
+            restartLocalListening(null)
         }
     }
 
