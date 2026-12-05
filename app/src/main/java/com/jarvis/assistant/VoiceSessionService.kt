@@ -313,10 +313,14 @@ class VoiceSessionService : Service() {
                                             }
                                         }
                                     })
-                                    emit(EVENT_STATUS, if (localTtsReady) "Voix française prête." else "Voix française indisponible. Vérifie les données vocales françaises d'Android.")
-                                    if (localTtsReady) startLocalListening()
+                                    if (localTtsReady) {
+                                        emit(EVENT_STATUS, "Voix française prête.")
+                                        startLocalListening()
+                                    } else {
+                                        handleLocalTtsUnavailable("Voix française indisponible. Installe ou active les données vocales françaises dans les paramètres Android.")
+                                    }
                                 } else {
-                                    emit(EVENT_ERROR, "Le moteur vocal Android n'a pas pu démarrer.")
+                                    handleLocalTtsUnavailable("Le moteur vocal Android n'a pas pu démarrer.")
                                 }
                             }
                         }
@@ -338,6 +342,24 @@ class VoiceSessionService : Service() {
                     startWakeDetection()
                 }
             }
+        }
+    }
+
+    /** Leave no half-active conversation when Android TTS cannot initialize. */
+    private fun handleLocalTtsUnavailable(message: String) {
+        localTtsReady = false
+        localConversationActive = false
+        isRunning = false
+        try { localTts?.stop() } catch (_: Exception) { }
+        try { localTts?.shutdown() } catch (_: Exception) { }
+        localTts = null
+        emit(EVENT_ERROR, message)
+        if (standbyEnabled && !destroyed) {
+            isStandby = true
+            updateNotification("Veille locale active — moteur vocal à vérifier.")
+            startWakeDetection()
+        } else {
+            stopVoiceService(message)
         }
     }
 
