@@ -569,12 +569,18 @@ class VoiceSessionService : Service() {
                     }
                 }
             } catch (error: Exception) {
-                val message = "J'ai rencontré un problème avec le cerveau local : ${error.message ?: "erreur inconnue"}"
-                emit(EVENT_ERROR, message)
-                Handler(Looper.getMainLooper()).post {
-                    val engine = localTts
-                    if (localTtsReady && engine != null) speakLocalAnswer(engine, message)
-                    else restartLocalListening(null)
+                // A failed local turn may finish after the user has stopped the conversation.
+                // Do not emit stale errors or restart TTS/listening for an inactive session.
+                if (isRunning && localConversationActive && !destroyed) {
+                    val message = "J'ai rencontré un problème avec le cerveau local : ${error.message ?: "erreur inconnue"}"
+                    emit(EVENT_ERROR, message)
+                    Handler(Looper.getMainLooper()).post {
+                        if (isRunning && localConversationActive && !destroyed) {
+                            val engine = localTts
+                            if (localTtsReady && engine != null) speakLocalAnswer(engine, message)
+                            else restartLocalListening(null)
+                        }
+                    }
                 }
             } finally {
                 starting.set(false)
