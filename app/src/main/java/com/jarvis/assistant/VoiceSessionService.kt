@@ -150,10 +150,13 @@ class VoiceSessionService : Service() {
             isRunning = true
             isStandby = false
             stopWakeDetection()
-            if (intent?.action == ACTION_LOCAL_START) {
+            // Le démarrage vocal standard doit rester local : Qwen + ASR + TTS.
+            // Gemini Live ne doit jamais être lancé implicitement par ACTION_START.
+            if (intent?.action == ACTION_LOCAL_START || intent?.action == ACTION_START) {
                 startLocalConversation()
             } else {
-                connectLiveSession()
+                // Un démarrage sans action explicite ne doit pas ouvrir de session réseau.
+                stopVoiceService("Action de démarrage vocal non reconnue.")
             }
         }
         return START_STICKY
