@@ -40,6 +40,7 @@ class VoiceSessionService : Service() {
     companion object {
         const val ACTION_STANDBY = "com.jarvis.assistant.voice.STANDBY"
         const val ACTION_START = "com.jarvis.assistant.voice.START"
+        const val ACTION_LOCAL_START = "com.jarvis.assistant.voice.LOCAL_START"
         const val ACTION_STOP = "com.jarvis.assistant.voice.STOP"
         const val ACTION_STOP_SESSION = "com.jarvis.assistant.voice.STOP_SESSION"
         const val ACTION_EVENT = "com.jarvis.assistant.voice.EVENT"
@@ -124,7 +125,7 @@ class VoiceSessionService : Service() {
                 standbyEnabled = true
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_STANDBY, true).apply()
             }
-            ACTION_START -> {
+            ACTION_START, ACTION_LOCAL_START -> {
                 standbyEnabled = false
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_STANDBY, false).apply()
             }
@@ -140,7 +141,7 @@ class VoiceSessionService : Service() {
         ensureForeground()
         isServiceActive = true
         try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) { }
-        if (standbyEnabled && intent?.action != ACTION_START) {
+        if (standbyEnabled && intent?.action != ACTION_START && intent?.action != ACTION_LOCAL_START) {
             isRunning = false
             isStandby = true
             updateNotification("Veille locale active — dis « Jarvis, une fois ».")
@@ -149,7 +150,11 @@ class VoiceSessionService : Service() {
             isRunning = true
             isStandby = false
             stopWakeDetection()
-            connectLiveSession()
+            if (intent?.action == ACTION_LOCAL_START) {
+                startLocalConversation()
+            } else {
+                connectLiveSession()
+            }
         }
         return START_STICKY
     }
