@@ -496,7 +496,10 @@ class VoiceSessionService : Service() {
                 override fun onPartialResult(hypothesis: String?) {
                     if (!isCurrentSession()) return
                     val partial = extractRecognizedText(hypothesis, "partial")
-                    if (partial.isNotBlank()) emit(EVENT_INTERIM_INPUT, partial)
+                    if (partial.isNotBlank()) {
+                        localListenStartFailures = 0
+                        emit(EVENT_INTERIM_INPUT, partial)
+                    }
                 }
                 override fun onResult(hypothesis: String?) {
                     if (!isCurrentSession()) return
@@ -511,8 +514,14 @@ class VoiceSessionService : Service() {
                 }
                 override fun onError(exception: Exception?) {
                     if (isCurrentSession()) {
-                        emit(EVENT_STATUS, "Micro interrompu. Je relance l'écoute locale…")
-                        restartLocalListening(speech)
+                        localListenStartFailures += 1
+                        val detail = exception?.message ?: "erreur audio inconnue"
+                        if (localListenStartFailures >= maxLocalListenStartFailures) {
+                            stopVoiceService("Le microphone s'interrompt de façon répétée : $detail. Vérifie les autorisations et les applications utilisant le micro, puis réessaie.")
+                        } else {
+                            emit(EVENT_STATUS, "Micro interrompu ($localListenStartFailures/$maxLocalListenStartFailures). Je relance l'écoute…")
+                            restartLocalListening(speech)
+                        }
                     }
                 }
                 override fun onTimeout() {
