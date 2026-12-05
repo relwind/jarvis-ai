@@ -751,13 +751,21 @@ class VoiceSessionService : Service() {
     private fun ensureBluetoothAudioRoute() {
         if (bluetoothScoRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        // A2DP is output-only. Detect the headset's call-capable SCO profile
-        // on the output side before requesting SCO; the input device may appear
-        // only after the SCO route has actually connected.
-        val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-        if (!hasBluetoothHeadset) return
         try {
+            // Android 12+ protects Bluetooth device discovery with a runtime
+            // BLUETOOTH_CONNECT grant. If it is not granted, safely keep using
+            // the phone microphone instead of crashing the voice service.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                emit(EVENT_STATUS, "Autorisation Bluetooth absente : utilisation du micro du téléphone.")
+                return
+            }
+            // A2DP is output-only. Detect the call-capable SCO profile on the
+            // output side; the input device may appear only after SCO connects.
+            val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            if (!hasBluetoothHeadset) return
             previousAudioMode = audioManager.mode
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             if (audioManager.isBluetoothScoAvailableOffCall) {
