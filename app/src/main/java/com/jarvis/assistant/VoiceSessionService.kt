@@ -392,6 +392,9 @@ class VoiceSessionService : Service() {
             localAiExecutor.execute {
                 var sherpa: SherpaStreamingEngine? = null
                 try {
+                    // Prepare the same Bluetooth microphone route used by the Vosk path
+                    // before AudioRecord is opened by the parallel pipeline.
+                    ensureBluetoothAudioRoute()
                     sherpa = SherpaStreamingEngine(SherpaFrenchModelConfig.fromDirectory(sherpaDirectory))
                     val whisper = WhisperCppNative(whisperFile)
                     val pipeline = ParallelAsrPipeline(
@@ -748,9 +751,10 @@ class VoiceSessionService : Service() {
     private fun ensureBluetoothAudioRoute() {
         if (bluetoothScoRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+        // A2DP is output-only: it must not be mistaken for a headset microphone.
+        // Route to SCO only when Android exposes a Bluetooth SCO input device.
+        val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
         if (!hasBluetoothHeadset) return
         try {
             previousAudioMode = audioManager.mode
