@@ -408,10 +408,13 @@ class VoiceSessionService : Service() {
                             }
                         },
                         onNeedsRepeat = { reason ->
-                            emit(EVENT_STATUS, "Je n'ai pas bien compris. Répète ta phrase, s'il te plaît. $reason")
+                            if (isRunning && localConversationActive && !destroyed) {
+                                emit(EVENT_STATUS, "Je n'ai pas bien compris. Répète ta phrase, s'il te plaît. $reason")
+                            }
                         },
                         onError = { message ->
                             Handler(Looper.getMainLooper()).post {
+                                if (!isRunning || !localConversationActive || destroyed) return@post
                                 emit(EVENT_ERROR, "Reconnaissance vocale : $message")
                                 val activePipeline = parallelAsrPipeline
                                 if (activePipeline != null && isRunning && localConversationActive && !destroyed) {
