@@ -290,9 +290,18 @@ class VoiceSessionService : Service() {
                 val model = wakeModel ?: Model(voskDirectory.absolutePath).also { wakeModel = it }
                 if (localTts == null) {
                     Handler(Looper.getMainLooper()).post {
-                        if (localTts == null && !destroyed) {
+                        if (localTts == null && isRunning && localConversationActive && !destroyed) {
                             localTts = TextToSpeech(applicationContext) { status ->
                                 val engine = localTts
+                                // TTS initialization can finish after the user has stopped JARVIS.
+                                // In that case, release the engine instead of reviving a dead session.
+                                if (!isRunning || !localConversationActive || destroyed) {
+                                    try { engine?.stop() } catch (_: Exception) { }
+                                    try { engine?.shutdown() } catch (_: Exception) { }
+                                    if (localTts === engine) localTts = null
+                                    localTtsReady = false
+                                    return@TextToSpeech
+                                }
                                 if (status == TextToSpeech.SUCCESS && engine != null) {
                                     val language = engine.setLanguage(Locale.FRENCH)
                                     localTtsReady = language != TextToSpeech.LANG_MISSING_DATA &&
@@ -470,27 +479,34 @@ class VoiceSessionService : Service() {
             wakeSpeechService = speech
             localTurnSpeech = null
             speech.startListening(object : RecognitionListener {
+                private fun isCurrentSession(): Boolean =
+                    isRunning && localConversationActive && !destroyed &&
+                        wakeSpeechService === speech && localTurnSpeech !== speech
+
                 override fun onPartialResult(hypothesis: String?) {
+                    if (!isCurrentSession()) return
                     val partial = extractRecognizedText(hypothesis, "partial")
                     if (partial.isNotBlank()) emit(EVENT_INTERIM_INPUT, partial)
                 }
                 override fun onResult(hypothesis: String?) {
+                    if (!isCurrentSession()) return
                     val text = extractRecognizedText(hypothesis, "text")
                     if (text.isNotBlank()) handleLocalUserTurn(speech, text)
                 }
                 override fun onFinalResult(hypothesis: String?) {
+                    if (!isCurrentSession()) return
                     val text = extractRecognizedText(hypothesis, "text")
                     if (text.isNotBlank()) handleLocalUserTurn(speech, text)
-                    else if (isRunning && localConversationActive && !localTurnBusy) restartLocalListening(speech)
+                    else if (!localTurnBusy) restartLocalListening(speech)
                 }
                 override fun onError(exception: Exception?) {
-                    if (isRunning && localConversationActive && !destroyed) {
+                    if (isCurrentSession()) {
                         emit(EVENT_STATUS, "Micro interrompu. Je relance l'écoute locale…")
                         restartLocalListening(speech)
                     }
                 }
                 override fun onTimeout() {
-                    if (isRunning && localConversationActive && !destroyed && !localTurnBusy) restartLocalListening(speech)
+                    if (isCurrentSession() && !localTurnBusy) restartLocalListening(speech)
                 }
             })
             emit(EVENT_STATUS, "JARVIS t'écoute. Parle naturellement.")
