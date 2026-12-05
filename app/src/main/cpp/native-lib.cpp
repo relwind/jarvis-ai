@@ -110,9 +110,10 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
             vocab, formatted_prompt.c_str(), static_cast<int32_t>(formatted_prompt.size()),
             tokens.data(), static_cast<int32_t>(tokens.size()), true, true
         );
-        if (token_count <= 0 || token_count > 896) {
+        // Keep room for the generated answer inside the 1024-token context.
+        if (token_count <= 0 || token_count > 800) {
             llama_free(ctx);
-            return env->NewStringUTF("La conversation dépasse la mémoire de contexte locale. Raccourcis la demande ou démarre une nouvelle discussion.");
+            return env->NewStringUTF("La conversation est trop longue pour le contexte local de 1024 tokens. Raccourcis la demande ou démarre une nouvelle discussion.");
         }
 
         llama_batch batch = llama_batch_get_one(tokens.data(), token_count);
