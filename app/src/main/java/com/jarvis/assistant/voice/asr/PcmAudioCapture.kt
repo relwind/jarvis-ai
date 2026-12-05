@@ -18,6 +18,8 @@ class PcmAudioCapture(
     private val running = AtomicBoolean(false)
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var worker: Thread? = null
+    // Each capture thread owns a generation so a fast restart cannot revive an old reader.
+    @Volatile private var generation: Long = 0L
 
     @Synchronized
     fun start() {
@@ -45,6 +47,7 @@ class PcmAudioCapture(
             throw IllegalStateException("Android could not initialize the microphone.")
         }
 
+        val sessionGeneration = ++generation
         recorder = audioRecord
         try {
             audioRecord.startRecording()
@@ -58,16 +61,16 @@ class PcmAudioCapture(
         worker = Thread({
             val buffer = ShortArray(1_600) // 100 ms at 16 kHz
             try {
-                while (running.get()) {
+                while (running.get() && generation == sessionGeneration) {
                     val count = audioRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
-                    if (count > 0 && running.get()) {
+                    if (count > 0 && running.get() && generation == sessionGeneration) {
                         onFrame(buffer.copyOf(count))
-                    } else if (count < 0 && running.get()) {
+                    } else if (count < 0 && running.get() && generation == sessionGeneration) {
                         throw IllegalStateException("Microphone read failed: $count")
                     }
                 }
             } catch (error: Throwable) {
-                if (running.get()) {
+                if (running.get() && generation == sessionGeneration) {
                     running.set(false)
                     onError(error)
                 }
@@ -80,6 +83,8 @@ class PcmAudioCapture(
 
     @Synchronized
     fun stop() {
+        // Invalidate the current reader before releasing AudioRecord.
+        generation++
         running.set(false)
         val activeRecorder = recorder
         recorder = null
