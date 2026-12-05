@@ -332,7 +332,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (message.isNotBlank()) {
                     transcriptText.append("\n\nTOI : $message")
                     messageInput.setText("")
-                    askGemini(message)
+                    askJarvisLocal(message)
                 } else {
                     onComposerVoicePressed()
                 }
@@ -964,7 +964,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         statusText.text = "JARVIS prépare le mode vocal… Parle naturellement."
         refreshComposerAction()
         val serviceIntent = Intent(this, VoiceSessionService::class.java)
-            .setAction(VoiceSessionService.ACTION_START)
+            .setAction(VoiceSessionService.ACTION_LOCAL_START)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
             else startService(serviceIntent)
@@ -1021,7 +1021,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         setOrbState("thinking")
         statusText.text = "Réveil détecté. Connexion à JARVIS…"
         val serviceIntent = Intent(this, VoiceSessionService::class.java)
-            .setAction(VoiceSessionService.ACTION_START)
+            .setAction(VoiceSessionService.ACTION_LOCAL_START)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
             else startService(serviceIntent)
@@ -1230,9 +1230,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 conversationMode = false
                                 prepareHomeworkDictation(prompt)
                             } else if (conversationMode && !isSleepCommand(prompt)) {
-                                askGemini(prompt)
+                                askJarvisLocal(prompt)
                             } else if (!isSleepCommand(prompt)) {
-                                askGemini(prompt)
+                                askJarvisLocal(prompt)
                             }
                         } else if (conversationMode) {
                             statusText.text = "Je n'ai pas bien entendu. Je reste à l'écoute."
@@ -1444,7 +1444,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     statusText.text = "Le texte du devoir est vide. Recommence la dictée."
                 } else {
                     transcriptText.text = "ÉNONCÉ CONFIRMÉ :\n$confirmed"
-                    askGemini(
+                    askJarvisLocal(
                         "Voici l'énoncé du devoir que j'ai dicté et que je viens de confirmer. " +
                         "Résous toutes les questions dans l'ordre, explique les étapes simplement, " +
                         "et signale clairement toute information manquante.\n\n" + confirmed
@@ -1454,7 +1454,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .show()
     }
 
-    private fun askGemini(prompt: String) {
+    private fun askJarvisLocal(prompt: String) {
         val localSkillAnswer = runCatching { LocalSkillExecutor.execute(this, prompt) }
             .getOrElse { error -> "Le Skill local a rencontré une erreur : " + (error.message ?: "erreur inconnue") }
         if (localSkillAnswer != null) {
