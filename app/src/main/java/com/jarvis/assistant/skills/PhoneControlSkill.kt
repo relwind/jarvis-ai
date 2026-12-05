@@ -2,13 +2,14 @@ package com.jarvis.assistant.skills
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.provider.Settings
 import java.text.Normalizer
 import java.util.Locale
 
 /**
- * Exécute localement les commandes simples d’ouverture du téléphone.
- * Aucun code arbitraire ni Intent fourni par le modèle n’est exécuté.
+ * Exécute localement des commandes Android explicites et limitées.
+ * Aucun code arbitraire ni Intent fourni par le modèle n'est exécuté.
  */
 object PhoneControlSkill {
     private val launchPrefixes = listOf(
@@ -26,9 +27,13 @@ object PhoneControlSkill {
         "parametres bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
         "reglages bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
         "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
+        "son" to Settings.ACTION_SOUND_SETTINGS,
+        "parametres son" to Settings.ACTION_SOUND_SETTINGS,
+        "reglages son" to Settings.ACTION_SOUND_SETTINGS,
         "applications" to Settings.ACTION_APPLICATION_SETTINGS,
         "applications installees" to Settings.ACTION_APPLICATION_SETTINGS,
-        "date et heure" to Settings.ACTION_DATE_SETTINGS
+        "date et heure" to Settings.ACTION_DATE_SETTINGS,
+        "affichage" to Settings.ACTION_DISPLAY_SETTINGS
     )
 
     private val aliases = mapOf(
@@ -48,6 +53,23 @@ object PhoneControlSkill {
     fun execute(context: Context, userText: String): String? {
         if (!JarvisSkillRegistry.isEnabled("phone_control")) return null
         val normalized = normalize(userText)
+
+        when (normalized) {
+            "retour accueil", "reviens a l accueil", "retourne a l accueil",
+            "va a l accueil", "affiche l accueil", "ecran d accueil",
+            "retour a l accueil" -> return goHome(context)
+            "augmente le volume", "monte le volume", "augmente le son",
+            "monte le son", "volume plus fort", "son plus fort" ->
+                return adjustVolume(context, AudioManager.ADJUST_RAISE, "J'augmente le volume.")
+            "baisse le volume", "diminue le volume", "baisse le son",
+            "diminue le son", "volume moins fort", "son moins fort" ->
+                return adjustVolume(context, AudioManager.ADJUST_LOWER, "Je baisse le volume.")
+            "coupe le son", "mets le son en sourdine", "mode silencieux multimedia" ->
+                return adjustVolume(context, AudioManager.ADJUST_MUTE, "Je coupe le son multimédia.")
+            "remets le son", "retablis le son", "reactive le son", "enleve le mode muet" ->
+                return adjustVolume(context, AudioManager.ADJUST_UNMUTE, "Je réactive le son multimédia.")
+        }
+
         val prefix = launchPrefixes.firstOrNull { normalized.startsWith(it) } ?: return null
         val target = normalized.removePrefix(prefix).trim()
             .removePrefix("mon ").removePrefix("ma ").removePrefix("mes ")
@@ -57,7 +79,7 @@ object PhoneControlSkill {
 
         val settingsAction = settingsActions[target]
         if (settingsAction != null) {
-            return launch(context, Intent(settingsAction), "J’ouvre les paramètres $target.")
+            return launch(context, Intent(settingsAction), "J'ouvre les paramètres $target.")
         }
 
         val candidates = aliases[target] ?: setOf(target)
@@ -73,20 +95,37 @@ object PhoneControlSkill {
             }
 
             if (match == null) {
-                "Je n’ai pas trouvé l’application « $target » sur ce téléphone. Vérifie son installation ou donne-moi son nom exact."
+                "Je n'ai pas trouvé l'application « $target » sur ce téléphone. Vérifie son installation ou donne-moi son nom exact."
             } else {
                 val launchIntent = pm.getLaunchIntentForPackage(match.packageName)
                 if (launchIntent == null) {
-                    "J’ai trouvé " + pm.getApplicationLabel(match).toString() + ", mais Android ne propose pas de raccourci pour l’ouvrir."
+                    "J'ai trouvé " + pm.getApplicationLabel(match).toString() + ", mais Android ne propose pas de raccourci pour l'ouvrir."
                 } else {
                     val label = pm.getApplicationLabel(match).toString()
-                    launch(context, launchIntent, "J’ouvre $label.")
+                    launch(context, launchIntent, "J'ouvre $label.")
                 }
             }
         } catch (error: Exception) {
-            "Je n’ai pas pu ouvrir $target : " + (error.message ?: "erreur Android") + "."
+            "Je n'ai pas pu ouvrir $target : " + (error.message ?: "erreur Android") + "."
         }
     }
+
+    private fun adjustVolume(context: Context, direction: Int, successMessage: String): String {
+        return try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            successMessage
+        } catch (error: Exception) {
+            "Je n'ai pas pu modifier le volume : " + (error.message ?: "erreur Android") + "."
+        }
+    }
+
+    private fun goHome(context: Context): String =
+        launch(
+            context,
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            "Je retourne à l'écran d'accueil."
+        )
 
     private fun launch(context: Context, intent: Intent, successMessage: String): String {
         return try {
@@ -94,7 +133,7 @@ object PhoneControlSkill {
             context.startActivity(intent)
             successMessage
         } catch (error: Exception) {
-            "Android a refusé l’ouverture : " + (error.message ?: "application indisponible") + "."
+            "Android a refusé l'action : " + (error.message ?: "fonction indisponible") + "."
         }
     }
 
