@@ -163,6 +163,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val localAiWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // Mémoire locale temporaire du chat écrit, séparée du moteur vocal.
+    private val localChatHistory = ArrayList<Pair<String, String>>()
+    private val localChatHistoryLock = Any()
+    private val maxLocalChatTurns = 4
     // L'arrêt audio ne doit jamais attendre un téléchargement ou une requête réseau.
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val transcript = StringBuilder()
@@ -1454,6 +1458,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val localSkillAnswer = runCatching { LocalSkillExecutor.execute(this, prompt) }
             .getOrElse { error -> "Le Skill local a rencontré une erreur : " + (error.message ?: "erreur inconnue") }
         if (localSkillAnswer != null) {
+            rememberLocalChatTurn(prompt, localSkillAnswer)
             showJarvisAnswer(prompt, localSkillAnswer, "Skill local exécuté sur le téléphone.")
             return
         }
@@ -1467,6 +1472,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val searchContext = com.jarvis.assistant.skills.IntelligentSearchSkill.searchIfRequested(prompt)
                     val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
                     val localPrompt = buildString {
+                        val history = localChatHistorySnapshot()
+                        if (history.isNotEmpty()) {
+                            append("CONTEXTE DES DERNIERS ÉCHANGES (mémoire temporaire locale) :\n")
+                            history.forEach { (role, text) ->
+                                append(if (role == "user") "Utilisateur : " else "JARVIS : ")
+                                append(text)
+                                append("\n")
+                            }
+                        }
                         append("Instructions des compétences pertinentes :\n")
                         append(skillInstructions)
                         if (searchContext != null) {
@@ -1482,6 +1496,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     if (result.isSuccess && result.getOrNull().orEmpty().isNotBlank()) {
+                        rememberLocalChatTurn(prompt, result.getOrThrow())
                         showJarvisAnswer(prompt, result.getOrThrow(), "Réponse produite par le cerveau local, sans Internet.")
                     } else {
                         statusText.text = "Le cerveau local n'a pas pu répondre : " +
@@ -1497,6 +1512,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         statusText.text = "Le cerveau local n'est pas encore installé. Importe le fichier GGUF pour discuter hors ligne."
         speakText("Mon cerveau local n'est pas encore installé. Importe le modèle GGUF pour que nous puissions discuter sans Internet.", "local-ai-not-installed")
         if (conversationMode) startDictation()
+    }
+
+    private fun localChatHistorySnapshot(): List<Pair<String, String>> = synchronized(localChatHistoryLock) {
+        localChatHistory.toList()
+    }
+
+    private fun rememberLocalChatTurn(prompt: String, answer: String) {
+        synchronized(localChatHistoryLock) {
+            localChatHistory.add("user" to prompt.take(700))
+            localChatHistory.add("assistant" to answer.take(700))
+            while (localChatHistory.size > maxLocalChatTurns * 2) {
+                localChatHistory.removeAt(0)
+            }
+        }
     }
 
     private fun showJarvisAnswer(prompt: String, answer: String, status: String) {
