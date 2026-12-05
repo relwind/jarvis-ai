@@ -116,6 +116,15 @@ object AsrModelInstaller {
                     }
                     connection.connect()
                     val response = connection.responseCode
+                    if (response == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE && temporary.isFile) {
+                        // A stale/corrupt partial file can point beyond the server's
+                        // current object. Remove it and retry once from byte zero.
+                        check(temporary.delete()) {
+                            "Impossible de réinitialiser la reprise de ${item.name}."
+                        }
+                        onStatus("Reprise invalide pour ${item.name} : nouveau téléchargement depuis le début.")
+                        continue
+                    }
                     check(response == HttpURLConnection.HTTP_OK || response == HttpURLConnection.HTTP_PARTIAL) {
                         "Serveur indisponible pour ${item.name} (HTTP $response)."
                     }
