@@ -120,14 +120,36 @@ object AsrModelInstaller {
                         "Serveur indisponible pour ${item.name} (HTTP $response)."
                     }
 
-                    // Some servers ignore Range and return the whole file (200): restart cleanly.
-                    val append = response == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
-                    if (existingBytes > 0L && !append) temporary.delete()
-                    val initialBytes = if (append) existingBytes else 0L
+                    // Vérifie strictement la plage reçue avant d'ajouter des octets au fichier partiel.
+                    // Un serveur peut ignorer Range (HTTP 200) : dans ce cas on repart de zéro.
                     val responseLength = connection.contentLengthLong
-                    val rangeTotal = connection.getHeaderField("Content-Range")
-                        ?.substringAfterLast('/')?.toLongOrNull()
-                    val totalBytes = rangeTotal ?: if (responseLength > 0L) initialBytes + responseLength else -1L
+                    val append = response == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
+                    val totalBytes: Long
+                    if (response == HttpURLConnection.HTTP_PARTIAL) {
+                        val contentRange = connection.getHeaderField("Content-Range")
+                            ?: throw IOException("Réponse partielle sans en-tête Content-Range.")
+                        val match = Regex("^bytes (\\d+)-(\\d+)/(\\d+)$").matchEntire(contentRange.trim())
+                            ?: throw IOException("En-tête Content-Range invalide : $contentRange")
+                        val rangeStart = match.groupValues[1].toLong()
+                        val rangeEnd = match.groupValues[2].toLong()
+                        totalBytes = match.groupValues[3].toLong()
+                        check(rangeStart == existingBytes && rangeEnd >= rangeStart && rangeEnd < totalBytes) {
+                            "Le serveur a renvoyé une plage incorrecte pour ${item.name}."
+                        }
+                        val expectedResponseBytes = rangeEnd - rangeStart + 1L
+                        check(responseLength > 0L && responseLength == expectedResponseBytes) {
+                            "Taille de la plage reçue incohérente pour ${item.name}."
+                        }
+                    } else {
+                        check(responseLength > 0L) {
+                            "Le serveur n'a pas indiqué la taille complète de ${item.name}."
+                        }
+                        totalBytes = responseLength
+                    }
+                    if (existingBytes > 0L && !append) {
+                        check(temporary.delete()) { "Impossible de réinitialiser le téléchargement de ${item.name}." }
+                    }
+                    val initialBytes = if (append) existingBytes else 0L
                     val startedAt = System.nanoTime()
                     var downloadedBytes = initialBytes
 
@@ -158,8 +180,8 @@ object AsrModelInstaller {
                     check(actualBytes >= item.minimumBytes) {
                         "Le serveur a interrompu ${item.name} ($actualBytes octets). Nouvelle tentative."
                     }
-                    check(totalBytes <= 0L || actualBytes == totalBytes) {
-                        "Téléchargement partiel de ${item.name} ($actualBytes/$totalBytes octets). Nouvelle tentative."
+                    check(actualBytes == totalBytes) {
+                        "Téléchargement incomplet ou trop long de ${item.name} ($actualBytes/$totalBytes octets). Nouvelle tentative."
                     }
                     if (destination.exists()) destination.delete()
                     check(temporary.renameTo(destination)) {
