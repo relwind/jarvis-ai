@@ -86,13 +86,14 @@ class ParallelAsrPipeline(
             }
 
             if (speechStarted) {
-                if (utterance.size + frame.size > sampleRate * 45) {
+                // Keep the complete 100 ms frame. Sherpa receives this same frame
+                // above, so Whisper must not lose the boundary frame at the limit.
+                for (sample in frame) utterance.add(sample / 32768.0f)
+                if (utterance.size >= sampleRate * 45) {
                     completed = utterance.toFloatArray()
                     utterance.clear()
                     speechStarted = false
                     silenceSamples = 0
-                } else {
-                    for (sample in frame) utterance.add(sample / 32768.0f)
                 }
             }
 
