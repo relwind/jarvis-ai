@@ -58,6 +58,16 @@ object PhoneControlSkill {
             "retour accueil", "reviens a l accueil", "retourne a l accueil",
             "va a l accueil", "affiche l accueil", "ecran d accueil",
             "retour a l accueil" -> return goHome(context)
+            "retour", "reviens en arriere", "retourne en arriere" ->
+                return accessibilityAction(context, android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK, "Je reviens à l'écran précédent.")
+            "affiche les notifications", "ouvre les notifications", "montre les notifications" ->
+                return accessibilityAction(context, android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, "J'affiche les notifications.")
+            "ouvre les parametres rapides", "affiche les parametres rapides" ->
+                return accessibilityAction(context, android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, "J'ouvre les paramètres rapides.")
+            "mets la video en pause", "mets en pause", "pause la video", "pause la musique", "mets la musique en pause" ->
+                return mediaAction(context, false, "Je mets la lecture en pause.")
+            "reprends la video", "reprends la musique", "reprends la lecture", "reprends" ->
+                return mediaAction(context, true, "Je reprends la lecture.")
             "augmente le volume", "monte le volume", "augmente le son",
             "monte le son", "volume plus fort", "son plus fort" ->
                 return adjustVolume(context, AudioManager.ADJUST_RAISE, "J'augmente le volume.")
@@ -108,6 +118,22 @@ object PhoneControlSkill {
         } catch (error: Exception) {
             "Je n'ai pas pu ouvrir $target : " + (error.message ?: "erreur Android") + "."
         }
+    }
+
+    private fun accessibilityAction(context: Context, action: Int, successMessage: String): String {
+        if (!com.jarvis.assistant.JarvisAccessibilityService.isEnabled(context)) {
+            return "Pour cette commande, active d'abord le service d'accessibilité JARVIS dans les paramètres Android."
+        }
+        return if (com.jarvis.assistant.JarvisAccessibilityService.navigate(action)) successMessage
+        else "Android n'a pas accepté cette action. Vérifie que le service JARVIS est toujours actif."
+    }
+
+    private fun mediaAction(context: Context, resume: Boolean, successMessage: String): String {
+        if (!com.jarvis.assistant.JarvisAccessibilityService.isEnabled(context)) {
+            return "Pour contrôler la lecture dans une autre application, active d'abord le service d'accessibilité JARVIS dans les paramètres Android."
+        }
+        return if (com.jarvis.assistant.JarvisAccessibilityService.clickMediaControl(resume)) successMessage
+        else "Je n'ai pas trouvé de bouton Lecture ou Pause accessible sur l'écran actuel."
     }
 
     private fun adjustVolume(context: Context, direction: Int, successMessage: String): String {
