@@ -149,11 +149,26 @@ class ParallelAsrPipeline(
     override fun close() {
         if (closed) return
         closed = true
-        capture.close()
+        // Stop microphone callbacks first. Native inference may still be running
+        // on either engine's executor, so never free a native handle from here.
+        runCatching { capture.close() }
+
+        // Queue native destruction behind any already-submitted inference/finalize
+        // tasks. This avoids closing Sherpa/Whisper while JNI is still using them.
+        try {
+            sherpaExecutor.execute { runCatching { sherpa.close() } }
+        } catch (_: RejectedExecutionException) {
+            // Executor already terminated; there can be no queued Sherpa work left.
+            runCatching { sherpa.close() }
+        }
+        try {
+            whisperExecutor.execute { runCatching { whisper.close() } }
+        } catch (_: RejectedExecutionException) {
+            runCatching { whisper.close() }
+        }
+
         sherpaExecutor.shutdown()
         whisperExecutor.shutdown()
         callbackExecutor.shutdown()
-        runCatching { sherpa.close() }
-        runCatching { whisper.close() }
     }
 }
