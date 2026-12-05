@@ -33,12 +33,13 @@ object TranscriptFusion {
         val normalizedWhisper = normalize(whisper)
         val characterAgreement = similarity(normalizedSherpa, normalizedWhisper)
         val wordAgreement = tokenSimilarity(normalizedSherpa, normalizedWhisper)
-        // Both spelling and word order/content must agree. This prevents a long,
-        // similar-looking sentence from hiding one important word disagreement.
+        val sameWords = normalizedSherpa.split(' ') == normalizedWhisper.split(' ')
+        // Ignore accents and punctuation, but never hide a different, missing,
+        // added, or reordered word behind a high score on a long sentence.
         val agreement = minOf(characterAgreement, wordAgreement)
 
         return when {
-            characterAgreement >= 0.88f && wordAgreement >= 0.92f -> Result(
+            characterAgreement >= 0.88f && sameWords -> Result(
                 chooseReadable(sherpa, whisper), false, agreement,
                 "Les deux moteurs sont d'accord."
             )
