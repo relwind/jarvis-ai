@@ -373,7 +373,11 @@ class VoiceSessionService : Service() {
                 emit(EVENT_STATUS, "JARVIS écoute avec Sherpa-ONNX et Whisper.cpp en parallèle.")
                 updateNotification("Écoute locale à deux moteurs.")
             } catch (error: Exception) {
-                emit(EVENT_ERROR, "Redémarrage de l'écoute double impossible : ${error.message ?: error.javaClass.simpleName}")
+                parallelAsrPipeline = null
+                parallelAsrUnavailable = true
+                try { existingPipeline.close() } catch (_: Exception) { }
+                emit(EVENT_ERROR, "Redémarrage de l'écoute double impossible : ${error.message ?: error.javaClass.simpleName}. Retour à Vosk.")
+                startLocalListening()
             }
             return
         }
@@ -403,7 +407,17 @@ class VoiceSessionService : Service() {
                             emit(EVENT_STATUS, "Je n'ai pas bien compris. Répète ta phrase, s'il te plaît. $reason")
                         },
                         onError = { message ->
-                            emit(EVENT_ERROR, "Reconnaissance vocale : $message")
+                            Handler(Looper.getMainLooper()).post {
+                                emit(EVENT_ERROR, "Reconnaissance vocale : $message")
+                                val activePipeline = parallelAsrPipeline
+                                if (activePipeline != null && isRunning && localConversationActive && !destroyed) {
+                                    parallelAsrPipeline = null
+                                    parallelAsrUnavailable = true
+                                    try { activePipeline.close() } catch (_: Exception) { }
+                                    emit(EVENT_STATUS, "Le mode double a rencontré une erreur. Retour à la reconnaissance Vosk.")
+                                    startLocalListening()
+                                }
+                            }
                         },
                     )
                     Handler(Looper.getMainLooper()).post {
