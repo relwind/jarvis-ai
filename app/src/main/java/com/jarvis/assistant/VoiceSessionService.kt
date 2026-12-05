@@ -583,7 +583,7 @@ class VoiceSessionService : Service() {
         tokenExecutor.execute {
             try {
                 ensureBluetoothAudioRoute()
-                val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken()
+                val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken(this@VoiceSessionService)
                 if (!isRunning) return@execute
                 val session = GeminiLiveVoiceSession(
                     applicationContext,
