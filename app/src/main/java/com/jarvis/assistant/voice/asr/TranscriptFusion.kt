@@ -31,6 +31,13 @@ object TranscriptFusion {
 
         val normalizedSherpa = normalize(sherpa)
         val normalizedWhisper = normalize(whisper)
+        if (normalizedSherpa.isBlank() || normalizedWhisper.isBlank()) {
+            return Result(
+                null, true, 0f,
+                "La reconnaissance n'a produit aucun mot exploitable. Répète la phrase."
+            )
+        }
+
         val characterAgreement = similarity(normalizedSherpa, normalizedWhisper)
         val wordAgreement = tokenSimilarity(normalizedSherpa, normalizedWhisper)
         val sameWords = normalizedSherpa.split(' ') == normalizedWhisper.split(' ')
