@@ -751,9 +751,10 @@ class VoiceSessionService : Service() {
     private fun ensureBluetoothAudioRoute() {
         if (bluetoothScoRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        // A2DP is output-only: it must not be mistaken for a headset microphone.
-        // Route to SCO only when Android exposes a Bluetooth SCO input device.
-        val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        // A2DP is output-only. Detect the headset's call-capable SCO profile
+        // on the output side before requesting SCO; the input device may appear
+        // only after the SCO route has actually connected.
+        val hasBluetoothHeadset = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
         if (!hasBluetoothHeadset) return
         try {
