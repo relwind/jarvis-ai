@@ -1669,18 +1669,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == AUDIO_PERMISSION_REQUEST) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                if (pendingDirectVoiceStart) {
-                    pendingDirectVoiceStart = false
-                    startDirectVoiceSession()
-                } else if (pendingWakeStart) {
-                    pendingWakeStart = false
-                    if (wakeModeEnabled) startStandbyService() else startLiveConversation()
-                } else {
-                    startDictation()
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val resumeDirectVoice = pendingDirectVoiceStart
+            val resumeWake = pendingWakeStart
+            // Consume both pending actions for every permission result. A denied
+            // request must not leave an old action that hijacks the next attempt.
+            pendingDirectVoiceStart = false
+            pendingWakeStart = false
+
+            if (granted) {
+                when {
+                    resumeDirectVoice -> startDirectVoiceSession()
+                    resumeWake -> if (wakeModeEnabled) startStandbyService() else startLiveConversation()
+                    else -> startDictation()
                 }
             } else {
-                statusText.text = "Autorisation du microphone refusée."
+                wakeModeEnabled = false
+                wakeEnabled = false
+                conversationMode = false
+                statusText.text = "Autorisation du microphone refusée. Autorise le micro dans les paramètres Android puis réessaie."
+                setOrbState("idle")
+                refreshComposerAction()
             }
         }
     }
