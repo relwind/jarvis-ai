@@ -1,6 +1,7 @@
 package com.jarvis.assistant
 
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * Moteur llama.cpp local. Le modèle GGUF reste dans le stockage privé de JARVIS.
@@ -27,7 +28,17 @@ object LocalLlamaNative {
     fun loadModel(file: File): Result<Unit> {
         if (loadError != null) return Result.failure(IllegalStateException(loadError))
         if (!file.isFile || file.length() < 10L * 1024L * 1024L) {
-            return Result.failure(IllegalArgumentException("Le fichier GGUF est absent ou trop petit."))
+            return Result.failure(IllegalArgumentException("Le fichier GGUF est absent ou trop petit (minimum 10 Mo)."))
+        }
+        // Vérifie l'en-tête avant d'appeler le moteur natif.
+        val header = ByteArray(4)
+        val headerRead = try {
+            FileInputStream(file).use { it.read(header) }
+        } catch (error: Exception) {
+            return Result.failure(IllegalStateException("Impossible de lire le fichier du modèle : ${error.message}", error))
+        }
+        if (headerRead != 4 || header.toString(Charsets.US_ASCII) != "GGUF") {
+            return Result.failure(IllegalArgumentException("Fichier invalide : l'en-tête GGUF est absent. Sélectionne un vrai modèle .gguf complet, pas une archive ZIP ou un fichier incomplet."))
         }
         return try {
             val error = nativeLoadModel(file.absolutePath)
