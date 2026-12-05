@@ -62,6 +62,9 @@ Deno.serve(async (request: Request) => {
             responseModalities: ["AUDIO"],
           },
         },
+        // Lock only the fields above; allow the Android client to supply
+        // system instructions, transcription, VAD, and voice settings.
+        lockAdditionalFields: [],
       }),
     });
 
