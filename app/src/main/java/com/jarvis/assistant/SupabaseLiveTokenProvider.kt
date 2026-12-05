@@ -99,8 +99,12 @@ object SupabaseLiveTokenProvider {
 
     private fun encryptSession(value: String): String {
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val key = (keyStore.getKey(KEY_ALIAS, null) as? javax.crypto.SecretKey)
-            ?: javax.crypto.KeyGenerator.getInstance(
+        val existingKey = runCatching {
+            keyStore.getKey(KEY_ALIAS, null) as? javax.crypto.SecretKey
+        }.getOrNull()
+        val key = existingKey ?: run {
+            if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
+            javax.crypto.KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"
             ).apply {
                 init(
@@ -113,6 +117,7 @@ object SupabaseLiveTokenProvider {
                         .build()
                 )
             }.generateKey()
+        }
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
