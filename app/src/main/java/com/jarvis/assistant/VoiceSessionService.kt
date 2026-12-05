@@ -851,12 +851,16 @@ class VoiceSessionService : Service() {
         isServiceActive = false
         reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
+        localConversationActive = false
+        localTurnBusy = false
         val session = liveSession
         liveSession = null
         try { session?.stop() } catch (_: Exception) { }
         stopWakeDetection()
         try { parallelAsrPipeline?.close() } catch (_: Exception) { }
         parallelAsrPipeline = null
+        // Stop speech immediately; a queued TTS completion must not revive listening.
+        try { localTts?.stop() } catch (_: Exception) { }
         emit(EVENT_STATUS, message)
         sendBroadcast(Intent(ACTION_STOP_SESSION).setPackage(packageName))
         releaseBluetoothAudioRoute()
