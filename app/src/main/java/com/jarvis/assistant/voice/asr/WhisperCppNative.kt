@@ -9,6 +9,12 @@ import java.io.File
  */
 class WhisperCppNative(modelFile: File) : Closeable {
     companion object {
+        private val NATIVE_ERRORS = listOf(
+            "Whisper n'est pas initialisé",
+            "Durée audio invalide pour Whisper",
+            "Whisper n'a pas réussi à transcrire"
+        )
+
         init {
             System.loadLibrary("jarvis_whisper_jni")
         }
@@ -32,7 +38,11 @@ class WhisperCppNative(modelFile: File) : Closeable {
     fun transcribe(samples: FloatArray): String {
         check(handle != 0L) { "Whisper.cpp est fermé." }
         require(samples.isNotEmpty()) { "Aucun audio à transcrire." }
-        return nativeTranscribe(handle, samples).trim()
+        val text = nativeTranscribe(handle, samples).trim()
+        // La couche native renvoie ses erreurs sous forme de texte : on les transforme
+        // en exception pour qu'elles ne soient jamais prises pour une phrase prononcée.
+        if (NATIVE_ERRORS.any { text.startsWith(it) }) throw IllegalStateException(text)
+        return text
     }
 
     @Synchronized
