@@ -15,9 +15,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.os.Handler
 import android.os.Looper
-import com.jarvis.assistant.ai.GeminiLiveVoiceSession
 import com.jarvis.assistant.skills.JarvisSkillRegistry
-import com.jarvis.assistant.skills.PhoneControlSkill
 import com.jarvis.assistant.voice.asr.ParallelAsrPipeline
 import com.jarvis.assistant.voice.asr.SherpaFrenchModelConfig
 import com.jarvis.assistant.voice.asr.SherpaStreamingEngine
@@ -35,7 +33,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Owns local wake listening and Gemini Live so the Activity can leave the foreground. */
+/** Owns local wake listening and the local voice conversation so the Activity can leave the foreground. */
 class VoiceSessionService : Service() {
     companion object {
         const val ACTION_STANDBY = "com.jarvis.assistant.voice.STANDBY"
@@ -66,13 +64,11 @@ class VoiceSessionService : Service() {
         private const val PREF_STANDBY = "standby_enabled"
     }
 
-    private val tokenExecutor = Executors.newSingleThreadExecutor()
     private val wakeExecutor = Executors.newSingleThreadExecutor()
     private val starting = AtomicBoolean(false)
     private val wakeTransition = AtomicBoolean(false)
-    private val reconnectHandler = Handler(Looper.getMainLooper())
-    @Volatile private var reconnectAttempts = 0
-    @Volatile private var liveSession: GeminiLiveVoiceSession? = null
+    // Toutes les transitions d'état de la conversation passent par le thread principal.
+    private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var wakeModel: Model? = null
     @Volatile private var wakeRecognizer: Recognizer? = null
     @Volatile private var wakeSpeechService: SpeechService? = null
@@ -80,7 +76,6 @@ class VoiceSessionService : Service() {
     @Volatile private var destroyed = false
     @Volatile private var wakeStartQueued = false
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
-    private val userTranscriptBuffer = StringBuilder()
     @Volatile private var bluetoothScoRequested = false
     @Volatile private var previousAudioMode: Int? = null
     @Volatile private var localConversationActive = false
@@ -291,7 +286,7 @@ class VoiceSessionService : Service() {
                 val gguf = File(filesDir, "jarvis-model.gguf")
                 if (!LocalLlamaNative.isModelLoaded()) {
                     if (!gguf.isFile) throw IllegalStateException("Le cerveau local Qwen n'est pas installé. Importe d'abord le fichier GGUF dans JARVIS.")
-                    LocalLlamaNative.loadModel(gguf).getOrThrow()
+                    LocalLlamaNative.ensureLoaded(gguf).getOrThrow()
                 }
                 val model = wakeModel ?: Model(voskDirectory.absolutePath).also { wakeModel = it }
                 if (localTts == null) {
@@ -316,8 +311,12 @@ class VoiceSessionService : Service() {
                                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                         override fun onStart(utteranceId: String?) {}
                                         override fun onDone(utteranceId: String?) {
-                                            if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
-                                                startLocalListening()
+                                            // Rappel reçu sur un thread du moteur vocal : on revient
+                                            // sur le thread principal avant de toucher au micro.
+                                            mainHandler.post {
+                                                if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
+                                                    startLocalListening()
+                                                }
                                             }
                                         }
                                         @Deprecated("Deprecated in Android")
@@ -389,8 +388,8 @@ class VoiceSessionService : Service() {
             try {
                 existingPipeline.start()
                 localListenStartFailures = 0
-                emit(EVENT_STATUS, "JARVIS écoute avec Sherpa-ONNX et Whisper.cpp en parallèle.")
-                updateNotification("Écoute locale à deux moteurs.")
+                emit(EVENT_STATUS, "JARVIS t'écoute. Parle naturellement.")
+                updateNotification("J'écoute — conversation locale.")
             } catch (error: Exception) {
                 parallelAsrPipeline = null
                 parallelAsrUnavailable = true
@@ -406,7 +405,7 @@ class VoiceSessionService : Service() {
         if (!parallelAsrUnavailable && sherpaDirectory.isDirectory && whisperFile.isFile) {
             if (parallelAsrStarting) return
             parallelAsrStarting = true
-            emit(EVENT_STATUS, "Préparation des deux moteurs vocaux hors ligne…")
+            emit(EVENT_STATUS, "Préparation de la reconnaissance vocale hors ligne…")
             localAiExecutor.execute {
                 var sherpa: SherpaStreamingEngine? = null
                 try {
@@ -455,8 +454,8 @@ class VoiceSessionService : Service() {
                         try {
                             pipeline.start()
                             localListenStartFailures = 0
-                            emit(EVENT_STATUS, "Deux moteurs vocaux locaux actifs. Tu peux parler naturellement.")
-                            updateNotification("Écoute locale Sherpa + Whisper active.")
+                            emit(EVENT_STATUS, "JARVIS t'écoute. Parle naturellement.")
+                            updateNotification("J'écoute — conversation locale.")
                         } catch (error: Exception) {
                             parallelAsrPipeline = null
                             parallelAsrUnavailable = true
@@ -637,9 +636,11 @@ class VoiceSessionService : Service() {
 
     /** Recover from both legacy and API-21+ Android TTS error callbacks. */
     private fun recoverAfterTtsError(utteranceId: String?) {
-        if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
-            emit(EVENT_STATUS, "La voix a rencontré un problème. Je reprends l'écoute.")
-            startLocalListening()
+        mainHandler.post {
+            if (utteranceId == "local-answer" && isRunning && localConversationActive && !destroyed) {
+                emit(EVENT_STATUS, "La voix a rencontré un problème. Je reprends l'écoute.")
+                startLocalListening()
+            }
         }
     }
 
@@ -677,7 +678,11 @@ class VoiceSessionService : Service() {
     }
 
     private fun releaseWakeDetection(expected: SpeechService? = null) {
-        wakeExecutor.execute { releaseWakeDetectionNow(expected) }
+        try {
+            wakeExecutor.execute { releaseWakeDetectionNow(expected) }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Service déjà détruit : onDestroy libère lui-même les ressources Vosk.
+        }
     }
 
     private fun releaseWakeDetectionNow(expected: SpeechService? = null) {
@@ -695,79 +700,7 @@ class VoiceSessionService : Service() {
         wakeExecutor.execute { releaseWakeDetectionNow() }
     }
 
-    private fun connectLiveSession() {
-        if (!isRunning || liveSession != null || !starting.compareAndSet(false, true)) return
-        emit(EVENT_STATUS, "Connexion sécurisée à Gemini Live…")
-        updateNotification("Connexion sécurisée à Gemini Live…")
-        tokenExecutor.execute {
-            try {
-                ensureBluetoothAudioRoute()
-                val (token, modelName) = SupabaseLiveTokenProvider.fetchLiveToken(this@VoiceSessionService)
-                if (!isRunning) return@execute
-                val session = GeminiLiveVoiceSession(
-                    applicationContext,
-                    object : GeminiLiveVoiceSession.Listener {
-                        override fun onStatus(message: String) {
-                            if (message.contains("t'écoute", ignoreCase = true)) reconnectAttempts = 0
-                            emit(EVENT_STATUS, message)
-                            updateNotification(message)
-                        }
-                        override fun onInterimInputTranscript(text: String) {
-                            emit(EVENT_INTERIM_INPUT, text)
-                        }
-                        override fun onInputTranscript(text: String, finished: Boolean) {
-                            synchronized(userTranscriptBuffer) {
-                                userTranscriptBuffer.append(text)
-                                if (!finished) return
-                                val completeText = userTranscriptBuffer.toString().trim()
-                                userTranscriptBuffer.clear()
-                                if (completeText.isNotBlank()) {
-                                    emit(EVENT_INPUT, completeText)
-                                    if (isSleepCommand(completeText)) {
-                                        returnToStandby()
-                                    } else {
-                                        // Run safe phone-opening commands locally even during Gemini Live.
-                                        PhoneControlSkill.execute(applicationContext, completeText)?.let { actionResult ->
-                                            emit(EVENT_OUTPUT, actionResult)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        override fun onOutputTranscript(text: String) { emit(EVENT_OUTPUT, text) }
-                        override fun onTurnComplete() { emit(EVENT_TURN, "") }
-                        override fun onError(message: String) { handleConnectionLost(message) }
-                    },
-                    modelName
-                )
-                liveSession = session
-                if (isRunning) session.start(token) else session.stop()
-            } catch (error: Exception) {
-                handleConnectionLost(error.message ?: "Impossible de démarrer JARVIS Live.")
-            } finally {
-                starting.set(false)
-            }
-        }
-    }
-
-    private fun handleConnectionLost(message: String) {
-        if (!isRunning) return
-        liveSession = null
-        reconnectAttempts += 1
-        if (reconnectAttempts > 5) {
-            if (standbyEnabled) returnToStandby("Connexion impossible. JARVIS revient en veille locale.")
-            else stopVoiceService("Connexion impossible après plusieurs essais : $message")
-            return
-        }
-        val delayMs = minOf(15000L, 1000L * (1L shl (reconnectAttempts - 1)))
-        val status = "Connexion interrompue. Nouvelle tentative dans ${delayMs / 1000} s…"
-        emit(EVENT_STATUS, status)
-        updateNotification(status)
-        reconnectHandler.removeCallbacksAndMessages(null)
-        reconnectHandler.postDelayed({ if (isRunning && liveSession == null) connectLiveSession() }, delayMs)
-    }
-
-    /** End the online conversation and resume local listening without stopping the service. */
+    /** End the conversation and resume local wake listening without stopping the service. */
     private fun returnToStandby(message: String = "JARVIS est en veille locale.") {
         if (!standbyEnabled || destroyed) {
             stopVoiceService(message)
@@ -775,12 +708,7 @@ class VoiceSessionService : Service() {
         }
         isRunning = false
         isStandby = true
-        reconnectAttempts = 0
-        reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
-        val session = liveSession
-        liveSession = null
-        try { session?.stop() } catch (_: Exception) { }
         localConversationActive = false
         localTurnBusy = false
         localTurnSpeech = null
@@ -895,13 +823,9 @@ class VoiceSessionService : Service() {
         isRunning = false
         isStandby = false
         isServiceActive = false
-        reconnectHandler.removeCallbacksAndMessages(null)
         starting.set(false)
         localConversationActive = false
         localTurnBusy = false
-        val session = liveSession
-        liveSession = null
-        try { session?.stop() } catch (_: Exception) { }
         stopWakeDetection()
         try { parallelAsrPipeline?.close() } catch (_: Exception) { }
         parallelAsrPipeline = null
@@ -920,10 +844,8 @@ class VoiceSessionService : Service() {
         isStandby = false
         isServiceActive = false
         standbyEnabled = false
-        reconnectHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
         starting.set(false)
-        try { liveSession?.stop() } catch (_: Exception) { }
-        liveSession = null
         localConversationActive = false
         localTurnSpeech = null
         try { parallelAsrPipeline?.close() } catch (_: Exception) { }
@@ -935,13 +857,24 @@ class VoiceSessionService : Service() {
         try { wakeSpeechService?.cancel() } catch (_: Exception) { }
         try { wakeSpeechService?.shutdown() } catch (_: Exception) { }
         wakeSpeechService = null
-        try { wakeRecognizer?.close() } catch (_: Exception) { }
-        wakeRecognizer = null
-        try { wakeModel?.close() } catch (_: Exception) { }
-        wakeModel = null
-        tokenExecutor.shutdownNow()
         localAiExecutor.shutdownNow()
         wakeExecutor.shutdownNow()
+        // Un appel natif (Vosk, llama.cpp) peut encore tourner sur ces exécuteurs :
+        // on ne libère le recognizer et le modèle Vosk qu'après leur arrêt réel,
+        // sinon le code natif utiliserait une mémoire déjà libérée.
+        Thread {
+            try {
+                wakeExecutor.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS)
+                localAiExecutor.awaitTermination(60, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: InterruptedException) { }
+            // Lus seulement maintenant : une tâche en cours a pu créer un nouveau modèle.
+            val recognizerToClose = wakeRecognizer
+            val modelToClose = wakeModel
+            wakeRecognizer = null
+            wakeModel = null
+            try { recognizerToClose?.close() } catch (_: Exception) { }
+            try { modelToClose?.close() } catch (_: Exception) { }
+        }.start()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
         wakeLock = null
         releaseBluetoothAudioRoute()
