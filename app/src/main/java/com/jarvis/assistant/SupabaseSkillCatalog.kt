@@ -32,7 +32,9 @@ object SupabaseSkillCatalog {
     fun fetchPublishedSkills(): List<SkillSummary> {
         val endpoint = PROJECT_URL +
             "/rest/v1/jarvis_skills" +
-            "?select=skill_id,name,description,category,version,publisher,trust_level,is_enabled" +
+            // select=* : la colonne facultative is_enabled n'existe pas dans la migration actuelle,
+            // la demander explicitement faisait échouer toute la synchronisation (HTTP 400).
+            "?select=*" +
             "&status=eq.published&order=category.asc,name.asc"
 
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
