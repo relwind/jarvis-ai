@@ -5,6 +5,10 @@ on:
   push:
     branches:
       - jarvis-android-dev
+      - jarvis-stabilisation
+  pull_request:
+    branches:
+      - jarvis-android-dev
 
 permissions:
   contents: write
@@ -40,6 +44,21 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # Sans clé fixe, chaque build est signé avec une clé différente : Android refuse
+      # alors la mise à jour et oblige à désinstaller (et à perdre les modèles téléchargés).
+      # Ajoute le secret DEBUG_KEYSTORE_BASE64 (voir docs/SIGNATURE_APK.md) pour l'éviter.
+      - name: Use stable debug signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            echo "Clé de signature fixe utilisée."
+          else
+            echo "::warning::Secret DEBUG_KEYSTORE_BASE64 absent : la signature changera à chaque build."
+          fi
+
       - name: Build debug APK (including llama.cpp for arm64-v8a)
         run: gradle --no-daemon :app:assembleDebug
 
@@ -52,13 +71,14 @@ jobs:
           retention-days: 14
 
       - name: Publish direct APK download
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/jarvis-android-dev'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: jarvis-test-${{ github.run_number }}
           name: JARVIS Android test ${{ github.run_number }}
           body: |
             Version de test de JARVIS avec le moteur natif llama.cpp.
-            Le modèle GGUF n'est pas encore intégré à cette étape.
+            Le modèle GGUF n'est pas inclus : importe-le depuis les paramètres de l'app.
             APK debug non signé pour publication Play Store. À installer uniquement pour les essais.
           files: app/build/outputs/apk/debug/app-debug.apk
           make_latest: true
