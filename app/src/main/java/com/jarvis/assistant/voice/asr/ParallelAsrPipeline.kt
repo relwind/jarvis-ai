@@ -9,8 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 /**
- * Owns one AudioRecord and fans the exact same PCM16 frames to both ASR engines.
- * Sherpa runs incrementally; Whisper receives the complete utterance after silence.
+ * Owns one AudioRecord. Sherpa decodes every frame incrementally and is the primary
+ * engine; Whisper only transcribes the complete utterance when Sherpa heard nothing.
  */
 class ParallelAsrPipeline(
     private val sherpa: SherpaStreamingEngine,
@@ -127,19 +127,27 @@ class ParallelAsrPipeline(
             text
         }, sherpaExecutor)
 
-        // Whisper performs its full-utterance decode at the same time.
-        val whisperResult = CompletableFuture.supplyAsync({
-            whisper.transcribe(audio)
-        }, whisperExecutor)
-
-        sherpaResult.thenCombineAsync(whisperResult, { s, w ->
-            if (closed || fatalErrorReported.get()) return@thenCombineAsync
-            val fused = TranscriptFusion.combine(s, w)
-            if (fused.needsRepeat || fused.text.isNullOrBlank()) {
+        // Sherpa est le moteur principal. Whisper n'est sollicité que si Sherpa
+        // n'a rien reconnu : la réponse arrive plus vite et le processeur travaille
+        // moitié moins, au lieu d'exiger que les deux moteurs entendent les mêmes mots.
+        sherpaResult.thenComposeAsync({ sherpaText: String? ->
+            if (!sherpaText.isNullOrBlank() || closed || fatalErrorReported.get()) {
+                CompletableFuture.completedFuture(TranscriptFusion.select(sherpaText.orEmpty(), null))
+            } else {
+                CompletableFuture.supplyAsync({
+                    // Une erreur Whisper (phrase trop longue…) ne doit pas couper Sherpa :
+                    // on demande simplement de répéter.
+                    TranscriptFusion.select("", runCatching { whisper.transcribe(audio) }.getOrNull())
+                }, whisperExecutor)
+            }
+        }, callbackExecutor).thenAcceptAsync({ fused: TranscriptFusion.Result ->
+            if (closed || fatalErrorReported.get()) return@thenAcceptAsync
+            val text = fused.text
+            if (fused.needsRepeat || text.isNullOrBlank()) {
                 onNeedsRepeat(fused.reason)
                 if (!closed && !fatalErrorReported.get()) start()
             } else {
-                onTranscript(fused.text)
+                onTranscript(text)
             }
         }, callbackExecutor).exceptionally { error ->
             reportFatalError("Reconnaissance vocale : ${error.cause?.message ?: error.message ?: "erreur inconnue"}")
