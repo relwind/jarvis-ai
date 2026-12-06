@@ -22,22 +22,33 @@ object IntelligentSearchSkill {
         }
     }
 
+    // Formulations explicites : elles déclenchent une recherche où qu'elles soient dans la phrase.
+    private val explicitMarkers = listOf(
+        "recherche sur internet", "cherche sur internet", "recherche sur le web",
+        "cherche sur le web", "fais une recherche sur", "fais une recherche",
+        "faire une recherche sur", "recherche web", "cherche moi", "peux tu chercher",
+        "peux tu rechercher", "dernieres nouvelles sur", "dernieres nouvelles",
+        "informations recentes sur", "informations recentes", "actualites sur",
+        "les actualites", "actualites", "source officielle"
+    )
+    // « cherche » seul ne déclenche une recherche que s'il ouvre la phrase
+    // (« je cherche mes clés » ne doit pas partir sur Internet).
+    private val leadingMarkers = listOf("recherche", "cherche")
+
     private fun extractQuery(value: String): String? {
-        val normalized = normalize(value)
-        val markers = listOf(
-            "recherche sur internet", "cherche sur internet", "recherche sur le web",
-            "cherche sur le web", "fais une recherche", "faire une recherche",
-            "recherche web", "sur le web", "recherche", "cherche", "actualites", "les actualites",
-            "informations recentes", "information recente", "derniere nouvelle",
-            "dernieres nouvelles", "source officielle"
-        )
-        val marker = markers.firstOrNull { normalized.contains(it) } ?: return null
+        val normalized = normalize(value).removePrefix("jarvis ").trim()
+        val marker = explicitMarkers.firstOrNull { normalized.contains(it) }
+            ?: leadingMarkers.firstOrNull { normalized.startsWith("$it ") }
+            ?: return null
         val markerIndex = normalized.indexOf(marker)
         val query = normalized.substring(markerIndex + marker.length)
             .trim(' ', ':', ',', '.', '?', '!')
+            .removePrefix("sur ").removePrefix("de ").removePrefix("des ")
             .replace(Regex("\\s+"), " ")
-        return query.takeIf { it.length >= 3 }?.take(180)
-            ?: throw IllegalArgumentException("Précise le sujet que tu veux rechercher.")
+            .trim()
+        if (query.length >= 3) return query.take(180)
+        // « Donne-moi les actualités » sans sujet : actualités générales.
+        return if (marker.contains("actualites") || marker.contains("nouvelles")) "actualites" else null
     }
 
     private fun search(query: String): String {
