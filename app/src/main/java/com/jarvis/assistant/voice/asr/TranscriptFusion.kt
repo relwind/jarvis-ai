@@ -15,6 +15,30 @@ object TranscriptFusion {
         val reason: String,
     )
 
+    // Phrases que Whisper « invente » sur du silence ou du bruit (sous-titres de vidéos).
+    private val whisperHallucinations = listOf(
+        "sous titres", "sous titrage", "merci d avoir regarde", "amara org",
+        "abonnez vous", "merci a tous", "musique"
+    )
+
+    /**
+     * Sherpa (streaming) est le moteur principal ; Whisper sert uniquement de secours
+     * quand Sherpa n'a rien reconnu. Une répétition n'est demandée que si aucun
+     * moteur n'a produit de texte exploitable.
+     */
+    fun select(sherpaText: String, whisperText: String?): Result {
+        val sherpa = clean(sherpaText)
+        if (normalize(sherpa).isNotBlank()) {
+            return Result(sherpa, false, 1f, "Reconnu par Sherpa.")
+        }
+        val whisper = clean(whisperText.orEmpty())
+        val normalizedWhisper = normalize(whisper)
+        if (normalizedWhisper.isBlank() || whisperHallucinations.any { normalizedWhisper.contains(it) }) {
+            return Result(null, true, 0f, "Je n'ai rien entendu d'exploitable.")
+        }
+        return Result(whisper, false, 0.5f, "Reconnu par Whisper (secours).")
+    }
+
     fun combine(sherpaText: String, whisperText: String): Result {
         val sherpa = clean(sherpaText)
         val whisper = clean(whisperText)
