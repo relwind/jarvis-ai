@@ -49,6 +49,11 @@ object LocalLlamaNative {
         }
     }
 
+    /** Charge le modèle seulement s'il ne l'est pas déjà (test et chargement sous le même verrou). */
+    @Synchronized
+    fun ensureLoaded(file: File): Result<Unit> =
+        if (isModelLoaded()) Result.success(Unit) else loadModel(file)
+
     @Synchronized
     fun generate(prompt: String, maxTokens: Int = 220): String {
         check(loadError == null) { loadError ?: "Moteur natif indisponible" }
