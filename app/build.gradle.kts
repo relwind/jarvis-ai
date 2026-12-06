@@ -8,8 +8,7 @@ android {
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
-    // Sherpa-ONNX and the wake-word runtime both package ONNX Runtime.
-    // Keep one shared JNI library in the APK to avoid duplicate .so merge failures.
+    // Safety net in case another dependency also packages ONNX Runtime.
     packaging {
         jniLibs {
             pickFirsts += "**/libonnxruntime.so"
@@ -65,5 +64,4 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     // Streaming offline ASR engine; Whisper will verify complete utterances in parallel.
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
-    implementation("com.github.msnilsen:openwakeword-android:0.1.0")
 }
