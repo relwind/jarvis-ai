@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -9,6 +10,9 @@ namespace {
 std::once_flag backend_once;
 std::mutex model_mutex;
 llama_model * loaded_model = nullptr;
+// Lu sans verrou : l'écran peut vérifier l'état du modèle pendant une génération
+// (qui garde model_mutex plusieurs secondes) sans se figer.
+std::atomic<bool> model_ready{false};
 
 std::string from_jstring(JNIEnv *env, jstring value) {
     if (value == nullptr) return {};
@@ -16,6 +20,39 @@ std::string from_jstring(JNIEnv *env, jstring value) {
     if (chars == nullptr) return {};
     std::string result(chars);
     env->ReleaseStringUTFChars(value, chars);
+    return result;
+}
+
+// NewStringUTF exige de l'UTF-8 « modifié » : un emoji (4 octets) ou un caractère
+// accentué coupé par la limite de tokens peut faire planter l'application.
+// On passe donc par new String(bytes, "UTF-8"), qui accepte tout et remplace
+// les octets invalides au lieu de planter.
+jstring to_jstring_utf8(JNIEnv *env, const std::string &value) {
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(value.size()));
+    if (bytes == nullptr) {
+        env->ExceptionClear();
+        return env->NewStringUTF("");
+    }
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(value.size()),
+                            reinterpret_cast<const jbyte *>(value.data()));
+    jclass string_class = env->FindClass("java/lang/String");
+    jmethodID constructor = string_class != nullptr
+        ? env->GetMethodID(string_class, "<init>", "([BLjava/lang/String;)V") : nullptr;
+    if (constructor == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(bytes);
+        if (string_class != nullptr) env->DeleteLocalRef(string_class);
+        return env->NewStringUTF("");
+    }
+    jstring charset = env->NewStringUTF("UTF-8");
+    auto result = static_cast<jstring>(env->NewObject(string_class, constructor, bytes, charset));
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(string_class);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return env->NewStringUTF("");
+    }
     return result;
 }
 }
@@ -37,6 +74,7 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeLoadModel(JNIEnv *env, jobject 
     std::call_once(backend_once, []() { llama_backend_init(); });
     std::lock_guard<std::mutex> lock(model_mutex);
 
+    model_ready.store(false);
     if (loaded_model != nullptr) {
         llama_model_free(loaded_model);
         loaded_model = nullptr;
@@ -48,6 +86,7 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeLoadModel(JNIEnv *env, jobject 
     if (loaded_model == nullptr) {
         return env->NewStringUTF("Impossible de charger ce fichier GGUF. Vérifie qu'il s'agit d'un modèle compatible et complet.");
     }
+    model_ready.store(true);
     return nullptr; // null = succès
 }
 
@@ -152,12 +191,11 @@ Java_com_jarvis_assistant_LocalLlamaNative_nativeGenerate(JNIEnv *env, jobject /
     if (sampler != nullptr) llama_sampler_free(sampler);
     llama_free(ctx);
     if (answer.empty()) answer = "Le modèle local n'a généré aucune réponse. Essaie une demande plus courte.";
-    return env->NewStringUTF(answer.c_str());
+    return to_jstring_utf8(env, answer);
 }
 
 extern "C"
 JNIEXPORT jboolean JNICALL
 Java_com_jarvis_assistant_LocalLlamaNative_nativeIsModelLoaded(JNIEnv *, jobject /* thiz */) {
-    std::lock_guard<std::mutex> lock(model_mutex);
-    return loaded_model != nullptr ? JNI_TRUE : JNI_FALSE;
+    return model_ready.load() ? JNI_TRUE : JNI_FALSE;
 }
