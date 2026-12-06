@@ -14,12 +14,21 @@ Assistant personnel Android, avec interface vocale et visuelle, contrôle explic
 
 ## État actuel
 
-- Application Android native en Kotlin.
-- Reconnaissance vocale française hors ligne avec Vosk (modèle téléchargé une seule fois au premier lancement).
-- Dictée continue : les pauses de silence terminent un segment de reconnaissance, mais ne terminent pas la session.
-- Fin de dictée par le bouton ou la commande vocale « JARVIS, j'ai terminé ».
-- Le moteur conversationnel IA et le contrôle du téléphone ne sont pas encore intégrés.
-- La dictée continue actuelle fonctionne tant que l'écran de l'application reste actif ; l'écoute en arrière-plan et le mot d'activation permanent seront traités séparément.
+- Application Android native en Kotlin, interface construite en code.
+- **Reconnaissance vocale hors ligne** :
+  - Vosk (modèle français téléchargé au premier lancement) pour la veille « Jarvis, une fois » et la dictée longue ;
+  - Sherpa-ONNX comme moteur principal de conversation, Whisper.cpp uniquement en secours quand Sherpa n'a rien reconnu (modèles installables depuis les paramètres).
+- **Cerveau local** : llama.cpp (JNI) avec un modèle GGUF importé par l'utilisateur, chargé à la première question (pas au démarrage).
+- **Skills locaux** : contrôle du téléphone (ouvrir une application, volume, accueil, lecture/pause via le service d'accessibilité facultatif), notes, calculatrice, recherche web DuckDuckGo sur demande explicite.
+- **Gemini** : clé personnelle stockée chiffrée (Android Keystore) ; sert aujourd'hui au test de connexion et à la remise au propre des devoirs dictés.
+- **Supabase** : catalogue de compétences en lecture seule.
+
+## Feuille de route
+
+1. ✅ Stabilisation : crashs, micro unique, mémoire, code mort, signature stable.
+2. Cerveau hybride : Gemini comme cerveau principal quand Internet est disponible, modèle local en secours hors connexion.
+3. Simplifier la reconnaissance vocale (un seul modèle Vosk partagé entre l'écran et le service).
+4. Découper `MainActivity` et `VoiceSessionService` (orchestrateur unique, machine à états).
 
 ## Environnement visé
 
@@ -29,9 +38,6 @@ Assistant personnel Android, avec interface vocale et visuelle, contrôle explic
 - Android SDK 35
 - Minimum Android 8.0 (API 26)
 
-## Prochaines étapes
+## Signature des APK
 
-1. Vérifier que le projet compile sur Android.
-2. Ajouter une interface de conversation simple.
-3. Évaluer un moteur IA local compatible avec l'appareil cible.
-4. Ajouter la voix, la mémoire contrôlée et les outils Android progressivement.
+Voir [docs/SIGNATURE_APK.md](docs/SIGNATURE_APK.md) pour que les mises à jour s'installent sans désinstaller l'application.
