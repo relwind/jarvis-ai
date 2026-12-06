@@ -16,9 +16,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Build
 import android.os.StatFs
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
@@ -142,10 +139,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         statusText.text = "Je t'écoute : $message"
                     }
                     VoiceSessionService.EVENT_INPUT -> {
-                        transcriptText.append("\\nTOI : $message")
+                        transcriptText.append("\nTOI : $message")
                         statusText.text = "JARVIS t'écoute. Parle naturellement."
                     }
-                    VoiceSessionService.EVENT_OUTPUT -> transcriptText.append("\\nJARVIS : $message")
+                    VoiceSessionService.EVENT_OUTPUT -> transcriptText.append("\nJARVIS : $message")
                     VoiceSessionService.EVENT_TURN -> setOrbState("listening")
                     VoiceSessionService.EVENT_ERROR -> {
                         statusText.text = message
@@ -161,8 +158,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var pendingWakeStart = false
     private var pendingDirectVoiceStart = false
     private var voiceRestartAttempts = 0
-    private var discardCurrentTurn = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // File dédiée aux skills locaux : une question ne doit pas attendre un téléchargement.
+    private val skillWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // La veille du service est suspendue le temps d'une dictée longue, puis relancée.
+    private var resumeStandbyAfterDictation = false
     private val localAiWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     // Mémoire locale temporaire du chat écrit, séparée du moteur vocal.
     private val localChatHistory = ArrayList<Pair<String, String>>()
@@ -172,7 +172,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val audioStopExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val transcript = StringBuilder()
     @Volatile private var destroyed = false
-    private var finishPhraseDetected = false
     @Volatile private var stopRequested = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -234,6 +233,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         fun addGap(parent: LinearLayout, height: Int = 10) {
             parent.addView(android.view.View(this), LinearLayout.LayoutParams(1, dp(height)))
         }
+        // Les boutons des paramètres sont réutilisés à chaque ouverture de la fenêtre :
+        // on les retire de l'ancienne fenêtre, sinon Android refuse de les réafficher.
+        fun detached(view: android.view.View): android.view.View {
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            return view
+        }
 
         statusText = label("Préparation de JARVIS…", 13f, cyan, true).apply {
             gravity = Gravity.CENTER
@@ -292,7 +297,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { testGeminiConnection() }
         }
         localModelButton = Button(this).apply {
-            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "Charger le cerveau local" else "Installer le cerveau local (GGUF)"
+            text = if (File(filesDir, LOCAL_MODEL_NAME).isFile) "Remplacer le cerveau local (GGUF)" else "Installer le cerveau local (GGUF)"
             actionButton(this)
             setOnClickListener { chooseLocalModelFile() }
         }
@@ -391,26 +396,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(18), dp(8), dp(18), dp(18))
                     addView(sectionTitle("CERVEAU ET CONNEXION"))
-                    addView(localModelButton)
+                    addView(detached(localModelButton))
                     addGap(this, 8)
-                    addView(asrModelsButton)
+                    addView(detached(asrModelsButton))
                     addGap(this, 8)
-                    addView(onlineAiButton)
+                    addView(detached(onlineAiButton))
                     addGap(this, 8)
-                    addView(geminiTestButton)
+                    addView(detached(geminiTestButton))
                     addGap(this, 16)
                     addView(sectionTitle("VOIX ET COMPÉTENCES"))
-                    addView(accessibilityButton)
+                    addView(detached(accessibilityButton))
                     addGap(this, 8)
-                    addView(ttsTestButton)
+                    addView(detached(ttsTestButton))
                     addGap(this, 8)
-                    addView(dictationButton)
+                    addView(detached(dictationButton))
                     addGap(this, 8)
-                    addView(catalogButton)
-                    addView(catalogText)
+                    addView(detached(catalogButton))
+                    addView(detached(catalogText))
                     addGap(this, 12)
                     addView(sectionTitle("DIAGNOSTIC"))
-                    addView(deviceInfoText)
+                    deviceInfoText.text = buildDeviceDiagnostics()
+                    addView(detached(deviceInfoText))
                 }
                 val settingsScroll = ScrollView(this@MainActivity).apply { addView(settingsContent) }
                 AlertDialog.Builder(this@MainActivity)
@@ -455,36 +461,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addGap(this, 0)
             addView(sendMessageButton, LinearLayout.LayoutParams(dp(56), dp(56)))
         }
-        val settingsContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(sectionTitle("CERVEAU ET CONNEXION"))
-            addView(localModelButton)
-            addGap(this, 8)
-            addView(asrModelsButton)
-            addGap(this, 8)
-            addView(onlineAiButton)
-            addGap(this, 8)
-            addView(geminiTestButton)
-            addGap(this, 16)
-            addView(sectionTitle("VOIX ET COMPÉTENCES"))
-            addView(ttsTestButton)
-            addGap(this, 8)
-            addView(dictationButton)
-            addGap(this, 8)
-            addView(catalogButton)
-            addView(catalogText)
-            addGap(this, 12)
-            addView(sectionTitle("DIAGNOSTIC"))
-            addView(deviceInfoText)
-        }
-        val settingsScroll = ScrollView(this).apply { addView(settingsContent) }
-        settingsButton.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Paramètres de JARVIS")
-                .setView(settingsScroll)
-                .setPositiveButton("Fermer", null)
-                .show()
-        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(22), dp(18), dp(24))
@@ -518,7 +494,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         prepareOfflineModel()
         loadSkillCatalog()
-        loadInstalledLocalModel()
+        // Le modèle GGUF (≈ 1,2 Go) n'est plus chargé à l'ouverture de l'écran :
+        // il est chargé à la première question, pour ne pas saturer la RAM du téléphone.
     }
 
     /**
@@ -729,7 +706,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     stats.text = "Tu peux réessayer. Les fichiers incomplets seront retéléchargés."
                 }
                 statusText.text = if (result.isSuccess) {
-                    "Les deux modèles sont installés. La prochaine conversation locale utilisera Sherpa et Whisper ensemble."
+                    "Les moteurs vocaux sont installés. La prochaine conversation utilisera Sherpa, avec Whisper en secours."
                 } else {
                     "Installation incomplète : ${result.exceptionOrNull()?.message ?: "erreur inconnue"}"
                 }
@@ -784,24 +761,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     localModelButton.text = "RÉESSAYER L'IMPORTATION GGUF"
                     statusText.text = "Chargement du modèle impossible : " + (result.exceptionOrNull()?.message ?: "erreur inconnue")
                 }
-                deviceInfoText.text = buildDeviceDiagnostics()
-            }
-        }
-    }
-
-    private fun loadInstalledLocalModel() {
-        val file = File(filesDir, LOCAL_MODEL_NAME)
-        if (!file.isFile) return
-        localModelButton.isEnabled = false
-        localModelButton.text = "CHARGEMENT DU CERVEAU LOCAL…"
-        localAiWorker.execute {
-            val result = LocalLlamaNative.loadModel(file)
-            runOnUiThread {
-                if (destroyed) return@runOnUiThread
-                localModelButton.isEnabled = true
-                localModelButton.text = if (result.isSuccess) "REMPLACER LE MODÈLE LOCAL" else "RÉESSAYER LE CHARGEMENT LOCAL"
-                statusText.text = if (result.isSuccess) "Modèle IA local prêt." else
-                    "Modèle local non chargé : " + (result.exceptionOrNull()?.message ?: "erreur inconnue")
                 deviceInfoText.text = buildDeviceDiagnostics()
             }
         }
@@ -1040,31 +999,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun startLiveConversation() {
-        if (destroyed || !wakeModeEnabled || VoiceSessionService.isRunning) return
-        wakeEnabled = true
-        wakeAwaitingCommand = true
-        conversationMode = true
-        wakeButton.isEnabled = false
-        wakeButton.text = "CONNEXION…"
-        setOrbState("thinking")
-        statusText.text = "Réveil détecté. Connexion à JARVIS…"
-        val serviceIntent = Intent(this, VoiceSessionService::class.java)
-            .setAction(VoiceSessionService.ACTION_LOCAL_START)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
-            else startService(serviceIntent)
-        } catch (error: Exception) {
-            wakeEnabled = false
-            conversationMode = false
-            wakeButton.isEnabled = true
-            wakeButton.text = "RÉESSAYER LA VEILLE"
-            setOrbState("idle")
-            statusText.text = error.message ?: "Impossible de démarrer le service vocal."
-            conversationHandler.postDelayed({ if (wakeModeEnabled) startWakeDetection() }, 1200L)
-        }
-    }
-
     /** Wake listening is hosted by VoiceSessionService, not by this Activity. */
     private fun startWakeDetection() {
         if (destroyed || !wakeModeEnabled) return
@@ -1078,46 +1012,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         startStandbyService()
-    }
-
-    private fun onWakePhraseDetected(service: SpeechService) {
-        if (!wakeEnabled || !wakeModeEnabled || wakeAwaitingCommand || VoiceSessionService.isRunning) return
-        wakeAwaitingCommand = true
-        statusText.post { if (!destroyed) statusText.text = "« Jarvis, une fois » détecté. Réveil en cours…" }
-        audioStopExecutor.execute {
-            releaseSpeechResources(service)
-            runOnUiThread {
-                if (destroyed || !wakeModeEnabled) return@runOnUiThread
-                vibrateForWake()
-                startLiveConversation()
-            }
-        }
-    }
-
-    private fun isWakeCommand(value: String): Boolean {
-        val normalized = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-            .replace("\\p{Mn}+".toRegex(), "")
-            .replace("[^a-z0-9 ]".toRegex(), " ")
-            .replace("\\s+".toRegex(), " ")
-            .trim()
-        return normalized.contains("jarvis une fois") ||
-            normalized.contains("jarvis une foix")
-    }
-
-    @Suppress("DEPRECATION")
-    private fun vibrateForWake() {
-        try {
-            val vibrator = if (Build.VERSION.SDK_INT >= 31) {
-                (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-            } else {
-                getSystemService(VIBRATOR_SERVICE) as Vibrator
-            }
-            if (Build.VERSION.SDK_INT >= 26) {
-                vibrator.vibrate(VibrationEffect.createOneShot(100, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                vibrator.vibrate(100)
-            }
-        } catch (_: Exception) { }
     }
 
     private fun pauseWakeForDictation(onPaused: () -> Unit) {
@@ -1172,9 +1066,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun startDictation() {
+        // Le service vocal possède le micro pendant une conversation :
+        // ouvrir un second flux Vosk ici produirait du silence ou des erreurs en boucle.
+        if (VoiceSessionService.isRunning) {
+            dictationButton.isEnabled = true
+            dictationButton.text = "COMMENCER LA DICTÉE"
+            if (!conversationMode) statusText.text = "Ferme d'abord la conversation vocale pour lancer une dictée longue."
+            return
+        }
+        // En veille, on libère le micro du service, on dicte, puis on relance la veille.
+        if (VoiceSessionService.isServiceActive) {
+            resumeStandbyAfterDictation = true
+            dictationButton.isEnabled = false
+            statusText.text = "Pause de la veille pour la dictée…"
+            startService(Intent(this, VoiceSessionService::class.java).setAction(VoiceSessionService.ACTION_STOP))
+            conversationHandler.postDelayed({
+                if (destroyed) return@postDelayed
+                if (VoiceSessionService.isServiceActive) {
+                    dictationButton.isEnabled = true
+                    statusText.text = "La veille n'a pas pu être suspendue. Réessaie dans un instant."
+                    resumeStandbyIfNeeded()
+                } else {
+                    startDictation()
+                }
+            }, 700L)
+            return
+        }
         try {
             transcript.setLength(0)
-            finishPhraseDetected = false
             stopRequested = false
             transcriptText.text = ""
             val recognizer = Recognizer(model, SAMPLE_RATE)
@@ -1217,7 +1136,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             scheduleConversationTurnEnd()
                         }
                         if (!conversationMode && isFinishCommand(text)) {
-                            finishPhraseDetected = true
                             stopDictation(byVoice = true)
                         }
                     }
@@ -1227,26 +1145,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val finalText = extractText(hypothesis, "text")
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
-                        if (discardCurrentTurn) {
-                            discardCurrentTurn = false
-                            releaseSpeechResources(service)
-                            cancelTurnSilenceTimer()
-                            stopRequested = false
-                            transcript.setLength(0)
-                            transcriptText.text = ""
-                            dictationButton.text = "RECOMMENCER LA DICTÉE"
-                            dictationButton.isEnabled = true
-                            return@runOnUiThread
-                        }
                         if (finalText.isNotBlank() && !isFinishCommand(finalText)) appendTranscript(finalText)
                         releaseSpeechResources(service)
                         cancelTurnSilenceTimer()
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
+                        resumeStandbyIfNeeded()
                         val prompt = transcript.toString().trim()
                         statusText.text = if (prompt.isNotBlank()) {
-                            "Dictée terminée. Envoi de ta demande à Gemini…"
+                            "Dictée terminée. Je prépare ma réponse…"
                         } else {
                             "Aucune parole exploitable n'a été reconnue."
                         }
@@ -1279,6 +1187,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         stopRequested = false
                         dictationButton.text = "RECOMMENCER LA DICTÉE"
                         dictationButton.isEnabled = true
+                        resumeStandbyIfNeeded()
                         val reason = "Erreur de reconnaissance : " +
                             (exception?.message ?: "inconnue") + "."
                         statusText.text = reason
@@ -1289,6 +1198,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onTimeout() {
                     runOnUiThread {
                         if (!destroyed) {
+                            resumeStandbyIfNeeded()
                             val reason = "Le moteur vocal a interrompu l'écoute."
                             statusText.text = reason
                             releaseSpeechResources(service)
@@ -1309,6 +1219,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = reason
             scheduleConversationRestart(reason)
         }
+    }
+
+    private fun resumeStandbyIfNeeded() {
+        if (!resumeStandbyAfterDictation || destroyed) return
+        resumeStandbyAfterDictation = false
+        wakeModeEnabled = true
+        startStandbyService()
     }
 
     private fun showGeminiKeyDialog() {
@@ -1484,63 +1401,86 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun askJarvisLocal(prompt: String) {
-        val localSkillAnswer = runCatching { LocalSkillExecutor.execute(this, prompt) }
-            .getOrElse { error -> "Le Skill local a rencontré une erreur : " + (error.message ?: "erreur inconnue") }
-        if (localSkillAnswer != null) {
-            rememberLocalChatTurn(prompt, localSkillAnswer)
-            showJarvisAnswer(prompt, localSkillAnswer, "Skill local exécuté sur le téléphone.")
-            return
-        }
-
-        if (LocalLlamaNative.isModelLoaded()) {
-            val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
-            setOrbState("thinking")
-            statusText.text = "JARVIS réfléchit sur le téléphone… Skills disponibles : " + activeSkills
-            localAiWorker.execute {
-                val result = runCatching {
-                    val searchContext = com.jarvis.assistant.skills.IntelligentSearchSkill.searchIfRequested(prompt)
-                    val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
-                    val localPrompt = buildString {
-                        val history = localChatHistorySnapshot()
-                        if (history.isNotEmpty()) {
-                            append("CONTEXTE DES DERNIERS ÉCHANGES (mémoire temporaire locale) :\n")
-                            history.forEach { (role, text) ->
-                                append(if (role == "user") "Utilisateur : " else "JARVIS : ")
-                                append(text)
-                                append("\n")
-                            }
-                        }
-                        append("Instructions des compétences pertinentes :\n")
-                        append(skillInstructions)
-                        if (searchContext != null) {
-                            append("\n\nRÉSULTATS WEB :\n")
-                            append(searchContext)
-                            append("\nCompare les sources et indique les limites. Ne prétends pas avoir vérifié les pages complètes.\n")
-                        }
-                        append("\n\nDemande de l'utilisateur :\n")
-                        append(prompt)
-                    }
-                    LocalLlamaNative.generate(localPrompt, if (searchContext != null) 420 else 220)
-                }
-                runOnUiThread {
-                    if (destroyed) return@runOnUiThread
-                    if (result.isSuccess && result.getOrNull().orEmpty().isNotBlank()) {
-                        rememberLocalChatTurn(prompt, result.getOrThrow())
-                        showJarvisAnswer(prompt, result.getOrThrow(), "Réponse produite par le cerveau local, sans Internet.")
-                    } else {
-                        statusText.text = "Le cerveau local n'a pas pu répondre : " +
-                            (result.exceptionOrNull()?.message ?: "réponse vide") +
-                            ". Aucune donnée n'a été envoyée à Gemini."
-                        speakText("Je n'ai pas réussi à répondre avec mon cerveau local. Réessaie avec une demande plus courte.", "local-ai-error")
-                        if (conversationMode) startDictation()
-                    }
+        setOrbState("thinking")
+        statusText.text = "JARVIS réfléchit…"
+        // Les skills locaux (liste des applications, notes…) peuvent être lents sur un
+        // téléphone modeste : ils ne doivent jamais bloquer l'écran.
+        skillWorker.execute {
+            val localSkillAnswer = runCatching { LocalSkillExecutor.execute(this@MainActivity, prompt) }
+                .getOrElse { error -> "Le Skill local a rencontré une erreur : " + (error.message ?: "erreur inconnue") }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                if (localSkillAnswer != null) {
+                    rememberLocalChatTurn(prompt, localSkillAnswer)
+                    showJarvisAnswer(prompt, localSkillAnswer, "Skill local exécuté sur le téléphone.")
+                } else {
+                    askLocalModel(prompt)
                 }
             }
+        }
+    }
+
+    private fun askLocalModel(prompt: String) {
+        val modelFile = File(filesDir, LOCAL_MODEL_NAME)
+        if (!LocalLlamaNative.isModelLoaded() && !modelFile.isFile) {
+            setOrbState("idle")
+            statusText.text = "Le cerveau local n'est pas encore installé. Importe le fichier GGUF pour discuter hors ligne."
+            if (!speakText("Mon cerveau local n'est pas encore installé. Importe le modèle GGUF pour que nous puissions discuter sans Internet.", "local-ai-not-installed") && conversationMode) startDictation()
             return
         }
-        statusText.text = "Le cerveau local n'est pas encore installé. Importe le fichier GGUF pour discuter hors ligne."
-        speakText("Mon cerveau local n'est pas encore installé. Importe le modèle GGUF pour que nous puissions discuter sans Internet.", "local-ai-not-installed")
-        if (conversationMode) startDictation()
+        val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
+        statusText.text = if (LocalLlamaNative.isModelLoaded()) {
+            "JARVIS réfléchit sur le téléphone… Skills disponibles : $activeSkills"
+        } else {
+            "Chargement du cerveau local (première question, quelques secondes)…"
+        }
+        localAiWorker.execute {
+            val result = runCatching {
+                // Chargement à la demande : le modèle n'occupe la RAM que si on l'utilise.
+                if (!LocalLlamaNative.isModelLoaded()) {
+                    LocalLlamaNative.ensureLoaded(modelFile).getOrThrow()
+                    runOnUiThread {
+                        if (!destroyed) statusText.text = "JARVIS réfléchit sur le téléphone… Skills disponibles : $activeSkills"
+                    }
+                }
+                val searchContext = com.jarvis.assistant.skills.IntelligentSearchSkill.searchIfRequested(prompt)
+                val skillInstructions = JarvisSkillRegistry.instructionsFor(prompt)
+                val localPrompt = buildString {
+                    val history = localChatHistorySnapshot()
+                    if (history.isNotEmpty()) {
+                        append("CONTEXTE DES DERNIERS ÉCHANGES (mémoire temporaire locale) :\n")
+                        history.forEach { (role, text) ->
+                            append(if (role == "user") "Utilisateur : " else "JARVIS : ")
+                            append(text)
+                            append("\n")
+                        }
+                    }
+                    append("Instructions des compétences pertinentes :\n")
+                    append(skillInstructions)
+                    if (searchContext != null) {
+                        append("\n\nRÉSULTATS WEB :\n")
+                        append(searchContext)
+                        append("\nCompare les sources et indique les limites. Ne prétends pas avoir vérifié les pages complètes.\n")
+                    }
+                    append("\n\nDemande de l'utilisateur :\n")
+                    append(prompt)
+                }
+                LocalLlamaNative.generate(localPrompt, if (searchContext != null) 420 else 220)
+            }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                if (result.isSuccess && result.getOrNull().orEmpty().isNotBlank()) {
+                    rememberLocalChatTurn(prompt, result.getOrThrow())
+                    showJarvisAnswer(prompt, result.getOrThrow(), "Réponse produite par le cerveau local, sans Internet.")
+                } else {
+                    setOrbState("idle")
+                    statusText.text = "Le cerveau local n'a pas pu répondre : " +
+                        (result.exceptionOrNull()?.message ?: "réponse vide") +
+                        ". Aucune donnée n'a été envoyée à Gemini."
+                    if (!speakText("Je n'ai pas réussi à répondre avec mon cerveau local. Réessaie avec une demande plus courte.", "local-ai-error") && conversationMode) startDictation()
+                }
+            }
+        }
     }
 
     private fun localChatHistorySnapshot(): List<Pair<String, String>> = synchronized(localChatHistoryLock) {
@@ -1563,29 +1503,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!speakText(answer, "jarvis-answer")) {
             statusText.text = status + " " + ttsStatusMessage
             if (conversationMode) startDictation()
-        }
-    }
-
-    private fun askGeminiOnline(prompt: String) {
-        if (!geminiEngine.isAvailable) {
-            statusText.text = "Aucun cerveau IA n'est configuré. Importe un modèle GGUF ou configure Gemini."
-            if (!speakText("Je suis prêt, mais aucun cerveau IA n'est configuré.", "ai-not-configured") && conversationMode) startDictation()
-            return
-        }
-        val activeSkills = JarvisSkillRegistry.selectFor(prompt).joinToString(", ") { it.name }
-        setOrbState("thinking")
-        statusText.text = "JARVIS réfléchit avec Gemini… Skills activés : " + activeSkills
-        geminiEngine.generate(prompt) { result ->
-            runOnUiThread {
-                if (destroyed) return@runOnUiThread
-                result.onSuccess { answer ->
-                    showJarvisAnswer(prompt, answer, "Réponse reçue de Gemini.")
-                }.onFailure { error ->
-                    statusText.text = "Gemini indisponible : " + (error.message ?: "erreur réseau") +
-                        ". Le cerveau local n'est pas chargé."
-                    if (!speakText("Je n'arrive pas à joindre Gemini. Vérifie la connexion ou installe un modèle local.", "gemini-error") && conversationMode) startDictation()
-                }
-            }
         }
     }
 
@@ -1663,7 +1580,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val service = speechService ?: return
         if (stopRequested) return
         stopRequested = true
-        finishPhraseDetected = byVoice
         dictationButton.isEnabled = false
         statusText.text = if (byVoice) "Commande de fin détectée. Je termine…" else "Arrêt de la dictée…"
 
@@ -1676,11 +1592,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     releaseSpeechResources(service)
-                    if (discardCurrentTurn) {
-                        discardCurrentTurn = false
-                        transcript.setLength(0)
-                        transcriptText.text = ""
-                    }
                     stopRequested = false
                     dictationButton.isEnabled = true
                     dictationButton.text = "RECOMMENCER LA DICTÉE"
@@ -1710,7 +1621,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (granted) {
                 when {
                     resumeDirectVoice -> startDirectVoiceSession()
-                    resumeWake -> if (wakeModeEnabled) startStandbyService() else startLiveConversation()
+                    resumeWake -> if (wakeModeEnabled) startStandbyService()
                     else -> startDictation()
                 }
             } else {
@@ -1739,9 +1650,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onDone(utteranceId: String?) {
                 runOnUiThread {
                     if (destroyed || !wakeEnabled) return@runOnUiThread
-                    if (utteranceId == "wake-ack") {
-                        startDictation()
-                    } else if (conversationMode && speechService == null) {
+                    if (conversationMode && speechService == null) {
                         startDictation()
                     } else if (wakeAwaitingCommand && speechService == null) {
                         resumeWakeDetectionAfterSpeech()
@@ -1751,8 +1660,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             @Deprecated("Deprecated in Android")
             override fun onError(utteranceId: String?) {
                 runOnUiThread {
-                    if (!destroyed && wakeEnabled && utteranceId == "wake-ack") startDictation()
-                    else if (!destroyed && conversationMode && speechService == null) {
+                    if (!destroyed && conversationMode && speechService == null) {
                         scheduleConversationRestart("La lecture vocale a été interrompue.")
                     }
                 }
@@ -1863,6 +1771,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try { service?.cancel() } catch (_: Exception) { }
         releaseSpeechResources(service)
         worker.shutdownNow()
+        skillWorker.shutdownNow()
         localAiWorker.shutdownNow()
         audioStopExecutor.shutdownNow()
         try { model?.close() } catch (_: Exception) { }
