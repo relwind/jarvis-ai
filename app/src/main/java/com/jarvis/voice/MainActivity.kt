@@ -7,6 +7,7 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -18,6 +19,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.Editable
@@ -38,7 +42,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Étape 3 : discuter avec Gemini par écrit ou à la voix (écouteur Bluetooth compris).
+ * Étape 4 : discuter avec Claude (ou Gemini) par écrit ou à la voix (écouteur Bluetooth compris).
  * Mains libres : JARVIS détecte la fin de ta phrase, répond à voix haute dès les premiers mots,
  * puis se remet à écouter. Le mode écran éteint viendra à l'étape suivante.
  */
@@ -91,13 +95,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var loopActive = false  // mains libres : on se remet à écouter après chaque réponse
     private var emptyListens = 0
     private var inForeground = false
+    private lateinit var btMic: BluetoothMic
+    private var recognizer: SpeechRecognizer? = null
+    private var sttMode = false        // l'écoute passe par la reconnaissance vocale d'Android
+    private var sttSendNow = false     // l'utilisateur a touché ■ : on envoie ce qui a été compris
+    private var sttRetries = 0
+    private var partialText = ""
+    private val dictation = StringBuilder()
+    private var brain = "claude-fast"  // "claude-fast" | "claude-strong" | "gemini"
+    private var ttsTriedDefault = false
     private val timerTick = object : Runnable {
         override fun run() {
             if (!recording || destroyed) return
             val seconds = ((SystemClock.elapsedRealtime() - recordStartedAt) / 1000).toInt()
+            if (sttMode && !sttSendNow && seconds >= 180) {
+                stopRecordingAndSend()
+                return
+            }
             val clock = "%d:%02d".format(Locale.FRANCE, seconds / 60, seconds % 60)
+            val heard = (dictation.toString() + " " + partialText).trim()
             setStatusOnly(
-                if (handsFree) "Je t'écoute… $clock — parle, j'envoie quand tu t'arrêtes"
+                if (sttMode && heard.isNotEmpty()) "🎙 " + (if (heard.length > 70) "…" + heard.takeLast(70) else heard)
+                else if (handsFree) "Je t'écoute… $clock — parle, j'envoie quand tu t'arrêtes"
                 else "Je t'écoute… $clock — touche ■ quand tu as terminé"
             )
             uiHandler.postDelayed(this, 500)
@@ -129,6 +148,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         voiceOn = prefs.getBoolean("voice_on", true)
         rateIndex = prefs.getInt("rate", 1).coerceIn(0, RATE_VALUES.size - 1)
         handsFree = prefs.getBoolean("hands_free", true)
+        brain = prefs.getString("brain", null)
+            ?: if (!ClaudeKeyStore.has(this) && GeminiKeyStore.has(this)) "gemini" else "claude-fast"
+        btMic = BluetoothMic(this)
         recorder = VoiceRecorder(this)
         recorder.onMaxReached = {
             runOnUiThread { if (!destroyed && recording) stopRecordingAndSend() }
@@ -140,7 +162,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             runOnUiThread { if (!destroyed && recording) noSpeechTimeout() }
         }
         tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 70) } catch (_: Exception) { null }
-        tts = TextToSpeech(this, this)
+        createTts("com.google.android.tts")
         buildUi()
         loadHistory()
         refreshReadyState()
@@ -445,11 +467,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun isClaude() = brain != "gemini"
+
+    private fun brainKey(): String? = if (isClaude()) ClaudeKeyStore.read(this) else GeminiKeyStore.read(this)
+
+    private fun askBrainKey() = showKeyDialog(if (isClaude()) "claude" else "gemini")
+
+    private fun brainLabel() = when (brain) {
+        "claude-strong" -> "Claude puissant (Sonnet)"
+        "gemini" -> "Gemini"
+        else -> "Claude rapide (Haiku)"
+    }
+
+    private fun missingKeyMessage() =
+        "Ajoute ta clé " + (if (isClaude()) "Claude" else "Gemini") + " dans les réglages ⚙"
+
     private fun refreshReadyState() {
-        if (GeminiKeyStore.has(this)) {
+        if (brainKey() != null) {
             setState("ready", "Prêt. Touche 🎙 pour parler ou écris un message.")
         } else {
-            setState("error", "Ajoute ta clé Gemini dans les réglages ⚙")
+            setState("error", missingKeyMessage())
         }
     }
 
@@ -497,7 +534,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun showSettings() {
         val items = arrayOf(
+            if (ClaudeKeyStore.has(this)) "Clé Claude : enregistrée ✓" else "Clé Claude : à ajouter",
             if (GeminiKeyStore.has(this)) "Clé Gemini : enregistrée ✓" else "Clé Gemini : à ajouter",
+            "Cerveau : " + brainLabel(),
             "Voix : " + (if (voiceOn) "activée" else "désactivée"),
             "Vitesse de la voix : ${RATE_LABELS[rateIndex]}",
             "Mains libres : " + (if (handsFree) "activé" else "désactivé"),
@@ -508,20 +547,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setTitle("Réglages de JARVIS")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> showKeyDialog()
-                    1 -> {
+                    0 -> showKeyDialog("claude")
+                    1 -> showKeyDialog("gemini")
+                    2 -> {
+                        brain = when (brain) {
+                            "claude-fast" -> "claude-strong"
+                            "claude-strong" -> "gemini"
+                            else -> "claude-fast"
+                        }
+                        saveSettings()
+                        if (brainKey() == null) setState("error", missingKeyMessage())
+                        else setState("ready", "Cerveau : " + brainLabel())
+                    }
+                    3 -> {
                         voiceOn = !voiceOn
                         saveSettings()
                         if (!voiceOn) stopSpeaking()
                         setState("ready", if (voiceOn) "Voix activée" else "Voix désactivée")
                     }
-                    2 -> {
+                    4 -> {
                         rateIndex = (rateIndex + 1) % RATE_VALUES.size
                         saveSettings()
                         tts?.setSpeechRate(RATE_VALUES[rateIndex])
                         setState("ready", "Vitesse de la voix : ${RATE_LABELS[rateIndex]}")
                     }
-                    3 -> {
+                    5 -> {
                         handsFree = !handsFree
                         if (!handsFree) loopActive = false
                         saveSettings()
@@ -531,8 +581,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             else "Mains libres désactivé : touche ■ pour envoyer."
                         )
                     }
-                    4 -> testVoice()
-                    5 -> newConversation()
+                    6 -> testVoice()
+                    7 -> newConversation()
                 }
             }
             .setNegativeButton("Fermer", null)
@@ -544,13 +594,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .putBoolean("voice_on", voiceOn)
             .putInt("rate", rateIndex)
             .putBoolean("hands_free", handsFree)
+            .putString("brain", brain)
             .apply()
     }
 
-    private fun showKeyDialog() {
+    /** kind : "claude" ou "gemini". */
+    private fun showKeyDialog(kind: String) {
+        val claude = kind == "claude"
+        val name = if (claude) "Claude" else "Gemini"
+        val has = if (claude) ClaudeKeyStore.has(this) else GeminiKeyStore.has(this)
         val field = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = "Colle ta clé API Gemini"
+            hint = "Colle ta clé API $name"
             setSingleLine(true)
         }
         val box = LinearLayout(this).apply {
@@ -558,8 +613,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(TextView(this@MainActivity).apply {
                 textSize = 14f
-                text = if (GeminiKeyStore.has(this@MainActivity)) {
+                text = if (has) {
                     "Une clé est déjà enregistrée, chiffrée sur ce téléphone. Colle une nouvelle clé seulement pour la remplacer."
+                } else if (claude) {
+                    "Crée-la sur console.anthropic.com (compte API avec un peu de crédit). Elle est chiffrée avec le coffre-fort Android et n'est envoyée qu'à Anthropic."
                 } else {
                     "Colle ta clé une seule fois. Elle est chiffrée avec le coffre-fort Android et n'est envoyée qu'à Google."
                 }
@@ -567,21 +624,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(field)
         }
         AlertDialog.Builder(this)
-            .setTitle("Clé Gemini")
+            .setTitle("Clé $name")
             .setView(box)
             .setPositiveButton("Enregistrer") { _, _ ->
                 val key = field.text.toString().trim()
                 if (key.isNotEmpty()) {
-                    runCatching { GeminiKeyStore.save(this, key) }
+                    runCatching {
+                        if (claude) ClaudeKeyStore.save(this, key) else GeminiKeyStore.save(this, key)
+                    }
                         .onSuccess {
                             models = null
-                            setState("ready", "Clé enregistrée. Touche 🎙 ou écris un message pour la tester.")
+                            if (claude && brain == "gemini") {
+                                brain = "claude-fast"
+                                saveSettings()
+                            }
+                            setState("ready", "Clé $name enregistrée. Touche 🎙 ou écris un message pour la tester.")
                         }
                         .onFailure { setState("error", "Impossible d'enregistrer la clé : ${it.message}") }
                 }
             }
             .setNeutralButton("Effacer") { _, _ ->
-                GeminiKeyStore.clear(this)
+                if (claude) ClaudeKeyStore.clear(this) else GeminiKeyStore.clear(this)
                 models = null
                 refreshReadyState()
             }
@@ -621,8 +684,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun beginRecording() {
         if (recording || starting || busy) return
-        if (GeminiKeyStore.read(this) == null) {
-            showKeyDialog()
+        val sttAvailable = SpeechRecognizer.isRecognitionAvailable(this)
+        if (sttAvailable) {
+            if (brainKey() == null) {
+                askBrainKey()
+                return
+            }
+        } else if (GeminiKeyStore.read(this) == null) {
+            showKeyDialog("gemini")
+            setState("error", "La reconnaissance vocale d'Android manque : j'utilise Gemini, ajoute sa clé.")
             return
         }
         val needed = ArrayList<String>()
@@ -641,9 +711,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         stopSpeaking()
         hideKeyboard()
         starting = true
-        recorder.autoStop = handsFree
         setState("busy", "Connexion du micro…")
         refreshComposerButton()
+
+        if (sttAvailable) {
+            sttMode = true
+            sttSendNow = false
+            sttRetries = 0
+            partialText = ""
+            dictation.setLength(0)
+            worker.execute {
+                btMic.connect()
+                runOnUiThread {
+                    if (destroyed) {
+                        btMic.release()
+                        return@runOnUiThread
+                    }
+                    starting = false
+                    loopActive = handsFree
+                    recording = true
+                    recordStartedAt = SystemClock.elapsedRealtime()
+                    setState("record", "Je t'écoute…")
+                    beep()
+                    uiHandler.post(timerTick)
+                    refreshComposerButton()
+                    uiHandler.postDelayed({ startRecognizer() }, 300)
+                }
+            }
+            return
+        }
+
+        sttMode = false
+        recorder.autoStop = handsFree
         worker.execute {
             val error = recorder.start()
             runOnUiThread {
@@ -682,6 +781,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun stopRecordingAndSend() {
         if (!recording) return
+        if (sttMode) {
+            // Reconnaissance d'Android : on lui demande de conclure, puis on envoie ce qu'elle a compris.
+            if (sttSendNow) return
+            sttSendNow = true
+            beep()
+            setState("busy", "Je termine…")
+            try { recognizer?.stopListening() } catch (_: Exception) { }
+            uiHandler.postDelayed({
+                if (recording && sttSendNow && !destroyed) {
+                    appendPartial()
+                    if (dictation.isBlank()) sttGiveUp("Je n'ai rien compris. Touche 🎙 et réessaie.", false)
+                    else finishDictation()
+                }
+            }, 2500)
+            return
+        }
         recording = false
         uiHandler.removeCallbacks(timerTick)
         busy = true
@@ -719,6 +834,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!recording) return
         loopActive = false
         recording = false
+        sttMode = false
+        sttSendNow = false
+        dictation.setLength(0)
+        partialText = ""
+        stopRecognizerQuiet()
+        btMic.release()
         uiHandler.removeCallbacks(timerTick)
         worker.execute { recorder.cancel() }
         setState("ready", "Dictée annulée.")
@@ -729,8 +850,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun sendText(message: String) {
         if (message.isBlank() || busy || recording) return
-        if (GeminiKeyStore.read(this) == null) {
-            showKeyDialog()
+        if (brainKey() == null) {
+            askBrainKey()
             return
         }
         loopActive = false
@@ -746,14 +867,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     /**
-     * Envoie la conversation à Gemini, avec une dictée audio en plus si [audio] n'est pas nul.
+     * Envoie la conversation au cerveau choisi, avec une dictée audio en plus si [audio] n'est pas nul
+     * (seulement quand la reconnaissance vocale d'Android manque : c'est alors Gemini qui écoute).
      * [typedText] sert à rendre le message à l'utilisateur en cas d'échec d'un envoi écrit.
      */
     private fun startRequest(audioBubble: TextView?, typedText: String?, audio: ByteArray?) {
-        val key = GeminiKeyStore.read(this)
+        val useClaude = audio == null && isClaude()
+        val key = if (useClaude) ClaudeKeyStore.read(this) else GeminiKeyStore.read(this)
         if (key == null) {
             busy = false
-            showKeyDialog()
+            showKeyDialog(if (useClaude) "claude" else "gemini")
             refreshComposerButton()
             return
         }
@@ -770,24 +893,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         worker.execute {
             val result = runCatching {
-                val list = knownModels ?: GeminiClient.rankedModels(key)
-                val reply = GeminiClient.generate(
-                    key, list, snapshot, audio,
-                    onPartial = { soFar ->
-                        runOnUiThread { if (!destroyed) speakStreaming(soFar, isAudio, false) }
+                if (useClaude) {
+                    val model = if (brain == "claude-strong") ClaudeClient.MODEL_STRONG else ClaudeClient.MODEL_FAST
+                    val reply = ClaudeClient.generate(
+                        key, model, snapshot,
+                        onPartial = { soFar ->
+                            runOnUiThread { if (!destroyed) speakStreaming(soFar, false, false) }
+                        }
+                    ) { notice ->
+                        runOnUiThread { if (!destroyed) setState("busy", notice) }
                     }
-                ) { notice ->
-                    runOnUiThread { if (!destroyed) setState("busy", notice) }
+                    emptyList<String>() to reply
+                } else {
+                    val list = knownModels ?: GeminiClient.rankedModels(key)
+                    val reply = GeminiClient.generate(
+                        key, list, snapshot, audio,
+                        onPartial = { soFar ->
+                            runOnUiThread { if (!destroyed) speakStreaming(soFar, isAudio, false) }
+                        }
+                    ) { notice ->
+                        runOnUiThread { if (!destroyed) setState("busy", notice) }
+                    }
+                    // Le modèle qui a répondu passe en premier pour la prochaine fois.
+                    list.sortedBy { if (it == reply.model) 0 else 1 } to reply
                 }
-                // Le modèle qui a répondu passe en premier pour la prochaine fois.
-                list.sortedBy { if (it == reply.model) 0 else 1 } to reply
             }
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 busy = false
                 hideTyping()
                 result.onSuccess { (list, reply) ->
-                    models = list
+                    if (!useClaude) models = list
                     var answer = reply.text
                     if (audio != null) {
                         val parsed = parseVoiceReply(reply.text)
@@ -881,9 +1017,185 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         showEmptyViewIfNeeded()
     }
 
+    // ---------- Reconnaissance vocale d'Android ----------
+
+    private val sttListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onBeginningOfSpeech() = Unit
+        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+        override fun onEndOfSpeech() = Unit
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull().orEmpty()
+            if (text.isNotBlank()) partialText = text
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (!recording || destroyed || !sttMode) return
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull().orEmpty().trim()
+            partialText = ""
+            if (text.isNotEmpty()) {
+                if (dictation.isNotEmpty()) dictation.append(' ')
+                dictation.append(text)
+            }
+            if (handsFree || sttSendNow) {
+                if (dictation.isBlank()) sttGiveUp("Je n'ai rien compris. Touche 🎙 et réessaie.", false)
+                else finishDictation()
+            } else {
+                restartRecognizerSoon()
+            }
+        }
+
+        override fun onError(error: Int) {
+            if (!recording || destroyed || !sttMode) return
+            when (error) {
+                SpeechRecognizer.ERROR_CLIENT -> Unit
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    appendPartial()
+                    if (handsFree || sttSendNow) {
+                        if (dictation.isBlank()) sttGiveUp("Je n'ai rien entendu. Touche 🎙 pour reprendre.", false)
+                        else finishDictation()
+                    } else {
+                        restartRecognizerSoon()
+                    }
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    if (sttRetries < 3) {
+                        sttRetries++
+                        restartRecognizerSoon()
+                    } else {
+                        sttGiveUp("La reconnaissance vocale est occupée. Réessaie dans un instant.", true)
+                    }
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                    sttGiveUp("Autorise le micro dans les réglages d'Android pour parler à JARVIS.", true)
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
+                    sttGiveUp("La reconnaissance vocale de Google a besoin d'Internet. Vérifie ta connexion.", true)
+                else -> sttGiveUp("La reconnaissance vocale a échoué (code $error).", true)
+            }
+        }
+    }
+
+    private fun appendPartial() {
+        if (partialText.isNotBlank()) {
+            if (dictation.isNotEmpty()) dictation.append(' ')
+            dictation.append(partialText)
+        }
+        partialText = ""
+    }
+
+    private fun startRecognizer() {
+        if (!recording || destroyed || !sttMode) return
+        stopRecognizerQuiet()
+        try {
+            val rec = SpeechRecognizer.createSpeechRecognizer(this)
+            rec.setRecognitionListener(sttListener)
+            recognizer = rec
+            partialText = ""
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            }
+            rec.startListening(intent)
+        } catch (_: Exception) {
+            sttGiveUp("Impossible de démarrer la reconnaissance vocale d'Android.", true)
+        }
+    }
+
+    private fun restartRecognizerSoon() {
+        uiHandler.postDelayed({
+            if (recording && !destroyed && sttMode && !sttSendNow) startRecognizer()
+        }, 250)
+    }
+
+    private fun stopRecognizerQuiet() {
+        val rec = recognizer
+        recognizer = null
+        if (rec != null) {
+            try { rec.cancel() } catch (_: Exception) { }
+            try { rec.destroy() } catch (_: Exception) { }
+        }
+    }
+
+    /** On arrête d'écouter sans rien envoyer. */
+    private fun sttGiveUp(message: String, isError: Boolean) {
+        recording = false
+        sttMode = false
+        sttSendNow = false
+        loopActive = false
+        uiHandler.removeCallbacks(timerTick)
+        stopRecognizerQuiet()
+        btMic.release()
+        dictation.setLength(0)
+        partialText = ""
+        setState(if (isError) "error" else "ready", message)
+        refreshComposerButton()
+    }
+
+    /** La phrase est terminée : on rend le micro et on l'envoie au cerveau. */
+    private fun finishDictation() {
+        val said = dictation.toString().trim()
+        recording = false
+        sttMode = false
+        sttSendNow = false
+        uiHandler.removeCallbacks(timerTick)
+        stopRecognizerQuiet()
+        btMic.release()
+        dictation.setLength(0)
+        partialText = ""
+        if (said.isEmpty()) {
+            loopActive = false
+            setState("ready", "Je n'ai rien compris. Touche 🎙 et réessaie.")
+            refreshComposerButton()
+            return
+        }
+        beep()
+        addBubble("user", "🎙 $said")
+        history.add("user" to said)
+        trimHistory()
+        saveHistory()
+        startRequest(null, said, null)
+    }
+
     // ---------- Voix de JARVIS ----------
 
+    /** Essaie d'abord la voix de Google (plus naturelle), puis celle du téléphone. */
+    private fun createTts(engineName: String?) {
+        ttsReady = false
+        tts = if (engineName == null) TextToSpeech(this, this) else TextToSpeech(this, this, engineName)
+    }
+
+    private fun pickBestVoice(engine: TextToSpeech) {
+        try {
+            val best = engine.voices
+                ?.filter { it.locale.language == "fr" && it.features?.contains("notInstalled") != true }
+                ?.maxByOrNull {
+                    it.quality + (if (it.locale.country == "FR") 10 else 0) -
+                        (if (it.isNetworkConnectionRequired) 150 else 0)
+                }
+            if (best != null) engine.voice = best
+        } catch (_: Exception) { }
+    }
+
     override fun onInit(status: Int) {
+        if (status != TextToSpeech.SUCCESS && !ttsTriedDefault) {
+            ttsTriedDefault = true
+            uiHandler.post {
+                if (destroyed) return@post
+                try { tts?.shutdown() } catch (_: Exception) { }
+                createTts(null)
+            }
+            return
+        }
         val engine = tts
         if (status != TextToSpeech.SUCCESS || engine == null) {
             ttsMessage = "Le moteur vocal d'Android n'a pas démarré. Vérifie Réglages > Synthèse vocale."
@@ -916,6 +1228,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 ttsReady = true
                 ttsMessage = "Voix française prête."
                 engine.setSpeechRate(RATE_VALUES[rateIndex])
+                pickBestVoice(engine)
             }
         }
     }
@@ -972,10 +1285,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun queueSpeech(text: String, flush: Boolean): Boolean {
         val engine = tts
         if (!ttsReady || engine == null) return false
-        val clean = text
-            .replace(Regex("[*_#`>~]+"), "")
-            .replace(Regex("\\s*\\n+\\s*"), ". ")
-            .trim()
+        val clean = SpeechText.clean(text)
         if (clean.isEmpty()) return false
         val chunks = splitForSpeech(clean)
         return try {
@@ -1054,6 +1364,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         recorder.onMaxReached = null
         recorder.onSilence = null
         recorder.onNoSpeech = null
+        stopRecognizerQuiet()
+        btMic.release()
         worker.execute { recorder.cancel() }
         worker.shutdown()
         try { tone?.release() } catch (_: Exception) { }
