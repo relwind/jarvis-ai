@@ -1,18 +1,28 @@
 package com.jarvis.voice
 
+import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -28,14 +38,16 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Étape 1 : discuter avec Gemini par écrit et entendre la réponse à voix haute.
- * Le micro, le mode mains libres et le contrôle du téléphone viennent aux étapes suivantes.
+ * Étape 2 : discuter avec Gemini par écrit ou à la voix (écouteur Bluetooth compris),
+ * dicter un exercice et entendre la solution à voix haute.
+ * Le mode mains libres écran éteint viendra à l'étape suivante.
  */
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private companion object {
         const val PREFS = "jarvis_chat"
         const val MAX_MESSAGES = 40
+        const val REQUEST_AUDIO = 2001
         val RATE_VALUES = floatArrayOf(0.8f, 0.95f, 1.15f)
         val RATE_LABELS = arrayOf("lente", "normale", "rapide")
     }
@@ -49,6 +61,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var input: EditText
     private lateinit var sendButton: Button
     private lateinit var stopButton: Button
+    private lateinit var cancelButton: Button
     private lateinit var emptyView: LinearLayout
     private var orbAnimator: ObjectAnimator? = null
     private var typingBubble: TextView? = null
@@ -61,6 +74,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Volatile private var lastUtterance = ""
     private var voiceOn = true
     private var rateIndex = 1
+
+    // ----- Enregistrement -----
+    private lateinit var recorder: VoiceRecorder
+    private var tone: ToneGenerator? = null
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var recording = false
+    private var starting = false
+    private var recordStartedAt = 0L
+    private var lastAudio: ByteArray? = null // dictée à renvoyer si l'envoi a échoué
+    private val timerTick = object : Runnable {
+        override fun run() {
+            if (!recording || destroyed) return
+            val seconds = ((SystemClock.elapsedRealtime() - recordStartedAt) / 1000).toInt()
+            setStatusOnly(
+                "Je t'écoute… %d:%02d — touche ■ quand tu as terminé".format(Locale.FRANCE, seconds / 60, seconds % 60)
+            )
+            uiHandler.postDelayed(this, 500)
+        }
+    }
 
     // ----- Données -----
     private val worker = Executors.newSingleThreadExecutor()
@@ -77,6 +109,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val blue = Color.rgb(19, 112, 190)
     private val green = Color.rgb(105, 225, 180)
     private val warning = Color.rgb(255, 170, 90)
+    private val recordRed = Color.rgb(200, 50, 70)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,10 +118,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         voiceOn = prefs.getBoolean("voice_on", true)
         rateIndex = prefs.getInt("rate", 1).coerceIn(0, RATE_VALUES.size - 1)
+        recorder = VoiceRecorder(this)
+        recorder.onMaxReached = {
+            runOnUiThread { if (!destroyed && recording) stopRecordingAndSend() }
+        }
+        tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 70) } catch (_: Exception) { null }
         tts = TextToSpeech(this, this)
         buildUi()
         loadHistory()
         refreshReadyState()
+        refreshComposerButton()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -197,6 +236,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             background = rounded(Color.rgb(11, 20, 37), Color.rgb(45, 76, 108), 26)
             setPadding(dp(18), dp(12), dp(18), dp(12))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    refreshComposerButton()
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
         }
         stopButton = Button(this).apply {
             text = "■"
@@ -208,14 +254,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             contentDescription = "Couper la voix"
             setOnClickListener { stopSpeaking() }
         }
+        cancelButton = Button(this).apply {
+            text = "✕"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = circle(panel, border)
+            visibility = View.GONE
+            contentDescription = "Annuler la dictée"
+            setOnClickListener { cancelRecording() }
+        }
         sendButton = Button(this).apply {
-            text = "↑"
             textSize = 22f
             setTextColor(Color.WHITE)
             isAllCaps = false
-            background = circle(blue, cyan)
-            contentDescription = "Envoyer"
-            setOnClickListener { sendMessage(input.text.toString().trim()) }
+            setOnClickListener { onMainButton() }
         }
         val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -223,8 +276,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(spacer(dp(8), 1))
             addView(stopButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(cancelButton, LinearLayout.LayoutParams(dp(48), dp(48)))
             addView(spacer(dp(6), 1))
-            addView(sendButton, LinearLayout.LayoutParams(dp(52), dp(52)))
+            addView(sendButton, LinearLayout.LayoutParams(dp(56), dp(56)))
         }
 
         val root = LinearLayout(this).apply {
@@ -258,7 +312,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 gravity = Gravity.CENTER
             })
             addView(TextView(this@MainActivity).apply {
-                text = "Écris un message ou choisis une suggestion. Je te réponds par écrit et à voix haute."
+                text = "Touche le micro 🎙 pour dicter un exercice, ou écris-moi. Je te réponds à voix haute."
                 textSize = 14f
                 setTextColor(Color.rgb(157, 180, 205))
                 gravity = Gravity.CENTER
@@ -275,7 +329,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     background = rounded(panel, border, 18)
-                    setOnClickListener { sendMessage(suggestion) }
+                    setOnClickListener { sendText(suggestion) }
                 }, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
                 ).apply { topMargin = dp(8) })
@@ -342,10 +396,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val color = when (kind) {
             "busy" -> cyan
             "error" -> warning
+            "record" -> recordRed
             else -> green
         }
         statusDot.background = circle(color)
-        setOrbActive(kind == "busy")
+        setOrbActive(kind == "busy" || kind == "record")
+    }
+
+    private fun setStatusOnly(message: String) {
+        statusText.text = message
     }
 
     private fun setOrbActive(active: Boolean) {
@@ -371,15 +430,50 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun refreshReadyState() {
         if (GeminiKeyStore.has(this)) {
-            setState("ready", "Prêt")
+            setState("ready", "Prêt. Touche 🎙 pour parler ou écris un message.")
         } else {
             setState("error", "Ajoute ta clé Gemini dans les réglages ⚙")
         }
     }
 
+    /** Le gros bouton rond change selon la situation : 🎙 parler, ↑ envoyer, ■ terminer, ↻ renvoyer. */
+    private fun refreshComposerButton() {
+        if (!::sendButton.isInitialized) return
+        val hasText = input.text.toString().isNotBlank()
+        when {
+            recording -> {
+                sendButton.text = "■"
+                sendButton.background = circle(recordRed, Color.rgb(255, 130, 140))
+                sendButton.contentDescription = "Terminer la dictée"
+            }
+            hasText -> {
+                sendButton.text = "↑"
+                sendButton.background = circle(blue, cyan)
+                sendButton.contentDescription = "Envoyer"
+            }
+            lastAudio != null -> {
+                sendButton.text = "↻"
+                sendButton.background = circle(blue, cyan)
+                sendButton.contentDescription = "Renvoyer la dictée"
+            }
+            else -> {
+                sendButton.text = "🎙"
+                sendButton.background = circle(blue, cyan)
+                sendButton.contentDescription = "Parler à JARVIS"
+            }
+        }
+        sendButton.isEnabled = recording || (!busy && !starting)
+        cancelButton.visibility = if (recording) View.VISIBLE else View.GONE
+        input.isEnabled = !recording
+    }
+
     private fun hideKeyboard() {
         val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         manager.hideSoftInputFromWindow(input.windowToken, 0)
+    }
+
+    private fun beep() {
+        try { tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (_: Exception) { }
     }
 
     // ---------- Réglages ----------
@@ -452,7 +546,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runCatching { GeminiKeyStore.save(this, key) }
                         .onSuccess {
                             models = null
-                            setState("ready", "Clé enregistrée. Écris un message pour la tester.")
+                            setState("ready", "Clé enregistrée. Touche 🎙 ou écris un message pour la tester.")
                         }
                         .onFailure { setState("error", "Impossible d'enregistrer la clé : ${it.message}") }
                 }
@@ -468,40 +562,166 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun newConversation() {
         stopSpeaking()
+        lastAudio = null
         history.clear()
         saveHistory()
         chatContainer.removeAllViews()
         showEmptyViewIfNeeded()
         refreshReadyState()
+        refreshComposerButton()
+    }
+
+    // ---------- Bouton principal et dictée ----------
+
+    private fun onMainButton() {
+        val hasText = input.text.toString().isNotBlank()
+        when {
+            recording -> stopRecordingAndSend()
+            hasText -> sendText(input.text.toString().trim())
+            lastAudio != null -> {
+                val audio = lastAudio
+                if (audio != null && !busy) {
+                    val bubble = addBubble("user", "🎙 Dictée renvoyée…")
+                    startRequest(bubble, null, audio)
+                }
+            }
+            else -> beginRecording()
+        }
+    }
+
+    private fun beginRecording() {
+        if (recording || starting || busy) return
+        if (GeminiKeyStore.read(this) == null) {
+            showKeyDialog()
+            return
+        }
+        val needed = ArrayList<String>()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (needed.isNotEmpty()) {
+            requestPermissions(needed.toTypedArray(), REQUEST_AUDIO)
+            return
+        }
+        stopSpeaking()
+        hideKeyboard()
+        starting = true
+        setState("busy", "Connexion du micro…")
+        refreshComposerButton()
+        worker.execute {
+            val error = recorder.start()
+            runOnUiThread {
+                if (destroyed) {
+                    recorder.cancel()
+                    return@runOnUiThread
+                }
+                starting = false
+                if (error != null) {
+                    setState("error", error)
+                } else {
+                    recording = true
+                    recordStartedAt = SystemClock.elapsedRealtime()
+                    setState("record", "Je t'écoute…")
+                    beep()
+                    uiHandler.post(timerTick)
+                }
+                refreshComposerButton()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_AUDIO) return
+        val micIndex = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+        val micGranted = micIndex < 0 || grantResults.getOrNull(micIndex) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            beginRecording()
+        } else {
+            setState("error", "Autorise le micro dans les réglages d'Android pour parler à JARVIS.")
+        }
+    }
+
+    private fun stopRecordingAndSend() {
+        if (!recording) return
+        recording = false
+        uiHandler.removeCallbacks(timerTick)
+        busy = true
+        beep()
+        setState("busy", "Fin de la dictée…")
+        refreshComposerButton()
+        worker.execute {
+            val wav = recorder.stop()
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                if (wav == null) {
+                    busy = false
+                    setState("error", "Dictée trop courte. Touche 🎙 et réessaie.")
+                    refreshComposerButton()
+                } else {
+                    val bubble = addBubble("user", "🎙 Dictée envoyée…")
+                    startRequest(bubble, null, wav)
+                }
+            }
+        }
+    }
+
+    private fun cancelRecording() {
+        if (!recording) return
+        recording = false
+        uiHandler.removeCallbacks(timerTick)
+        worker.execute { recorder.cancel() }
+        setState("ready", "Dictée annulée.")
+        refreshComposerButton()
     }
 
     // ---------- Conversation ----------
 
-    private fun sendMessage(message: String) {
-        if (message.isBlank() || busy) return
-        val key = GeminiKeyStore.read(this)
-        if (key == null) {
+    private fun sendText(message: String) {
+        if (message.isBlank() || busy || recording) return
+        if (GeminiKeyStore.read(this) == null) {
             showKeyDialog()
             return
         }
         stopSpeaking()
         hideKeyboard()
         input.setText("")
+        lastAudio = null
         addBubble("user", message)
         history.add("user" to message)
         trimHistory()
         saveHistory()
+        startRequest(null, message, null)
+    }
+
+    /**
+     * Envoie la conversation à Gemini, avec une dictée audio en plus si [audio] n'est pas nul.
+     * [typedText] sert à rendre le message à l'utilisateur en cas d'échec d'un envoi écrit.
+     */
+    private fun startRequest(audioBubble: TextView?, typedText: String?, audio: ByteArray?) {
+        val key = GeminiKeyStore.read(this)
+        if (key == null) {
+            busy = false
+            showKeyDialog()
+            refreshComposerButton()
+            return
+        }
         busy = true
-        sendButton.isEnabled = false
         showTyping()
-        setState("busy", "JARVIS réfléchit…")
+        setState("busy", if (audio != null) "JARVIS écoute ta dictée…" else "JARVIS réfléchit…")
+        refreshComposerButton()
         val snapshot = ArrayList(history)
         val knownModels = models
 
         worker.execute {
             val result = runCatching {
                 val list = knownModels ?: GeminiClient.rankedModels(key)
-                val reply = GeminiClient.generate(key, list, snapshot) { notice ->
+                val reply = GeminiClient.generate(key, list, snapshot, audio) { notice ->
                     runOnUiThread { if (!destroyed) setState("busy", notice) }
                 }
                 // Le modèle qui a répondu passe en premier pour la prochaine fois.
@@ -510,32 +730,60 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 busy = false
-                sendButton.isEnabled = true
                 hideTyping()
                 result.onSuccess { (list, reply) ->
                     models = list
-                    history.add("model" to reply.text)
+                    var answer = reply.text
+                    if (audio != null) {
+                        val parsed = parseVoiceReply(reply.text)
+                        audioBubble?.text = "🎙 " + parsed.first
+                        history.add("user" to parsed.first)
+                        answer = parsed.second
+                        lastAudio = null
+                    }
+                    history.add("model" to answer)
                     trimHistory()
                     saveHistory()
-                    addBubble("model", reply.text)
-                    if (voiceOn && speak(reply.text)) {
-                        setState("busy", "JARVIS parle…")
+                    addBubble("model", answer)
+                    if (voiceOn && speak(answer)) {
+                        setState("busy", "JARVIS te répond…")
                     } else if (voiceOn) {
                         setState("error", ttsMessage)
                     } else {
                         setState("ready", "Prêt")
                     }
                 }.onFailure { error ->
-                    // Sans réponse, on retire la question de l'historique et on la rend à l'utilisateur.
-                    if (history.lastOrNull()?.first == "user") history.removeAt(history.size - 1)
-                    saveHistory()
-                    input.setText(message)
-                    input.setSelection(input.text.length)
+                    if (audio != null) {
+                        // On garde la dictée pour pouvoir la renvoyer d'un geste (bouton ↻).
+                        lastAudio = audio
+                        audioBubble?.text = "🎙 Dictée non envoyée"
+                        setState("error", "Échec. Touche ↻ pour renvoyer ta dictée.")
+                    } else {
+                        // Sans réponse, on retire la question de l'historique et on la rend à l'utilisateur.
+                        if (history.lastOrNull()?.first == "user") history.removeAt(history.size - 1)
+                        saveHistory()
+                        if (typedText != null) {
+                            input.setText(typedText)
+                            input.setSelection(input.text.length)
+                        }
+                        setState("error", "Échec. Touche ↑ pour réessayer.")
+                    }
                     addBubble("model", error.message ?: error.javaClass.simpleName, isError = true)
-                    setState("error", "Échec. Touche ↑ pour réessayer.")
                 }
+                refreshComposerButton()
             }
         }
+    }
+
+    /** Sépare « TRANSCRIPTION : … REPONSE : … » renvoyé par Gemini pour une dictée. */
+    private fun parseVoiceReply(text: String): Pair<String, String> {
+        val match = Regex("(?s)TRANSCRIPTION\\s*:\\s*(.*?)\\s*R[ÉE]PONSE\\s*:\\s*(.*)").find(text.trim())
+        if (match != null) {
+            val spoken = match.groupValues[1].trim().ifEmpty { "(dictée vocale)" }
+            val answer = match.groupValues[2].trim().ifEmpty { text.trim() }
+            return spoken to answer
+        }
+        return "(dictée vocale)" to text.trim()
     }
 
     private fun trimHistory() {
@@ -569,7 +817,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         showEmptyViewIfNeeded()
     }
 
-    // ---------- Voix ----------
+    // ---------- Voix de JARVIS ----------
 
     override fun onInit(status: Int) {
         val engine = tts
@@ -612,7 +860,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         runOnUiThread {
             if (destroyed) return@runOnUiThread
             stopButton.visibility = View.GONE
-            if (!busy) setState("ready", "Prêt")
+            if (!busy && !recording && !starting) refreshReadyState()
         }
     }
 
@@ -675,11 +923,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         stopButton.visibility = View.GONE
     }
 
+    // ---------- Cycle de vie ----------
+
+    override fun onPause() {
+        // Tant que le mode mains libres n'existe pas, le micro est rendu quand on quitte l'écran.
+        if (recording) cancelRecording()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         destroyed = true
+        uiHandler.removeCallbacks(timerTick)
         orbAnimator?.cancel()
         typingAnimator?.cancel()
-        worker.shutdownNow()
+        recorder.onMaxReached = null
+        worker.execute { recorder.cancel() }
+        worker.shutdown()
+        try { tone?.release() } catch (_: Exception) { }
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) { }
         super.onDestroy()
     }
