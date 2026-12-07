@@ -10,7 +10,7 @@ import java.net.URL
 import java.net.UnknownHostException
 
 /** Erreur Gemini avec un message déjà lisible par l'utilisateur. */
-class GeminiException(message: String, val retryable: Boolean) : IOException(message)
+class GeminiException(message: String, val retryable: Boolean, val code: Int = 0) : IOException(message)
 
 class GeminiReply(val text: String, val model: String)
 
@@ -70,8 +70,12 @@ object GeminiClient {
         return result
     }
 
+    /** Désactive la « réflexion » de Gemini pour répondre plus vite (retiré tout seul si le modèle la refuse). */
+    @Volatile private var thinkingOff = true
+
     /**
      * Essaie chaque modèle, avec un nouvel essai si Google est surchargé (503) ou limite le débit (429).
+     * onPartial reçoit le texte déjà reçu pendant que Gemini écrit (pour parler sans attendre la fin).
      * onNotice est appelé (depuis le thread d'arrière-plan) pour informer l'utilisateur.
      */
     fun generate(
@@ -79,15 +83,30 @@ object GeminiClient {
         models: List<String>,
         history: List<Pair<String, String>>,
         audio: ByteArray? = null,
+        onPartial: ((String) -> Unit)? = null,
         onNotice: (String) -> Unit
     ): GeminiReply {
         var lastError: GeminiException? = null
         for ((index, model) in models.withIndex()) {
-            for (attempt in 1..2) {
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                var partial = false
                 try {
-                    return GeminiReply(generateOnce(apiKey, model, history, audio), model)
+                    val text = generateOnce(apiKey, model, history, audio) { soFar ->
+                        partial = true
+                        onPartial?.invoke(soFar)
+                    }
+                    return GeminiReply(text, model)
                 } catch (error: GeminiException) {
                     lastError = error
+                    // Déjà en train de parler : on ne recommence pas pour ne pas répéter.
+                    if (partial) throw GeminiException(error.message ?: "Réponse interrompue.", false, error.code)
+                    if (error.code == 400 && thinkingOff) {
+                        thinkingOff = false
+                        attempt--
+                        continue
+                    }
                     if (!error.retryable) throw error
                     if (attempt == 1) {
                         onNotice("Gemini est très sollicité, nouvel essai…")
@@ -105,7 +124,8 @@ object GeminiClient {
         apiKey: String,
         model: String,
         history: List<Pair<String, String>>,
-        audio: ByteArray?
+        audio: ByteArray?,
+        onText: (String) -> Unit
     ): String {
         val contents = JSONArray()
         history.forEach { (role, text) ->
@@ -134,24 +154,81 @@ object GeminiClient {
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT)))
             )
             .put("contents", contents)
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 2048))
-        val response = JSONObject(request("POST", "$BASE/models/$model:generateContent", apiKey, payload.toString()))
+            .put("generationConfig", generationConfig())
 
-        val candidate = response.optJSONArray("candidates")?.optJSONObject(0)
-        val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
         val text = StringBuilder()
-        if (parts != null) {
-            for (i in 0 until parts.length()) text.append(parts.optJSONObject(i)?.optString("text").orEmpty())
+        var blocked = ""
+        var finish = ""
+        stream("$BASE/models/$model:streamGenerateContent?alt=sse", apiKey, payload.toString()) { event ->
+            val reason = event.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+            if (reason.isNotEmpty()) blocked = reason
+            val candidate = event.optJSONArray("candidates")?.optJSONObject(0)
+            val end = candidate?.optString("finishReason").orEmpty()
+            if (end.isNotEmpty()) finish = end
+            val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
+            if (parts != null) {
+                var added = false
+                for (i in 0 until parts.length()) {
+                    val piece = parts.optJSONObject(i)?.optString("text").orEmpty()
+                    if (piece.isNotEmpty()) {
+                        text.append(piece)
+                        added = true
+                    }
+                }
+                if (added) onText(text.toString())
+            }
         }
         if (text.isNotBlank()) return text.toString().trim()
 
-        val blocked = response.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
         if (blocked.isNotEmpty()) throw GeminiException("Gemini a refusé cette demande ($blocked).", false)
-        val finish = candidate?.optString("finishReason").orEmpty()
         throw GeminiException(
             "Gemini n'a pas renvoyé de texte" + (if (finish.isNotEmpty()) " ($finish)." else "."),
             true
         )
+    }
+
+    private fun generationConfig(): JSONObject {
+        val config = JSONObject().put("maxOutputTokens", 2048)
+        if (thinkingOff) config.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        return config
+    }
+
+    /** Appel en flux (SSE) : onEvent reçoit chaque morceau de réponse dès qu'il arrive. */
+    private fun stream(url: String, apiKey: String, body: String, onEvent: (JSONObject) -> Unit) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 60000
+            connection.doOutput = true
+            connection.setRequestProperty("x-goog-api-key", apiKey)
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                try { connection.errorStream?.close() } catch (_: Exception) { }
+                throw errorFor(code)
+            }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.substring(5).trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    onEvent(JSONObject(data))
+                }
+            }
+        } catch (error: UnknownHostException) {
+            throw GeminiException("Pas de connexion Internet.", false)
+        } catch (error: SocketTimeoutException) {
+            throw GeminiException("Gemini met trop de temps à répondre.", true)
+        } catch (error: GeminiException) {
+            throw error
+        } catch (error: IOException) {
+            throw GeminiException("La connexion avec Gemini a été interrompue.", true)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun request(method: String, url: String, apiKey: String, body: String?): String {
@@ -181,10 +258,10 @@ object GeminiClient {
     }
 
     private fun errorFor(code: Int): GeminiException = when (code) {
-        400, 401, 403 -> GeminiException("Clé Gemini refusée ou demande invalide (code $code). Vérifie ta clé.", false)
-        404 -> GeminiException("Ce modèle Gemini n'est pas disponible pour ta clé.", true)
-        429 -> GeminiException("Limite de demandes Gemini atteinte. Attends une minute puis réessaie.", true)
-        500, 502, 503, 504 -> GeminiException("Les serveurs de Google sont surchargés en ce moment.", true)
-        else -> GeminiException("Erreur Gemini (code $code).", false)
+        400, 401, 403 -> GeminiException("Clé Gemini refusée ou demande invalide (code $code). Vérifie ta clé.", false, code)
+        404 -> GeminiException("Ce modèle Gemini n'est pas disponible pour ta clé.", true, code)
+        429 -> GeminiException("Limite de demandes Gemini atteinte. Attends une minute puis réessaie.", true, code)
+        500, 502, 503, 504 -> GeminiException("Les serveurs de Google sont surchargés en ce moment.", true, code)
+        else -> GeminiException("Erreur Gemini (code $code).", false, code)
     }
 }
