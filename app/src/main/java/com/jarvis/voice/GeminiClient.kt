@@ -1,5 +1,6 @@
 package com.jarvis.voice
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -25,6 +26,16 @@ object GeminiClient {
         "Écris les formules en toutes lettres, par exemple « x au carré plus deux x ». " +
         "Pour un exercice, explique étape par étape avec des phrases courtes, puis donne le résultat final. " +
         "Si une information manque ou est ambiguë, pose une seule question courte."
+
+    private const val AUDIO_PROMPT =
+        "Voici un enregistrement vocal de l'utilisateur, en français (parfois avec des termes de maths ou de sciences, " +
+        "des nombres et des formules dictés à voix haute). Réponds exactement dans ce format, sans rien avant : " +
+        "une première ligne « TRANSCRIPTION : » suivie de ce que dit l'utilisateur, fidèlement, avec ponctuation, chiffres et " +
+        "symboles corrects ; puis une ligne « REPONSE : » suivie de ta réponse. " +
+        "Dans la réponse, commence par « J'ai compris : » et une courte reformulation de la demande, " +
+        "puis traite-la. Si c'est un exercice, résous-le étape par étape et termine par le résultat final. " +
+        "Si l'enregistrement est vide ou inaudible, écris « TRANSCRIPTION : (inaudible) » puis " +
+        "« REPONSE : Je n'ai pas bien entendu, peux-tu répéter ? »."
 
     /**
      * Liste ordonnée des modèles à essayer : les « flash » les plus récents d'abord,
@@ -67,13 +78,14 @@ object GeminiClient {
         apiKey: String,
         models: List<String>,
         history: List<Pair<String, String>>,
+        audio: ByteArray? = null,
         onNotice: (String) -> Unit
     ): GeminiReply {
         var lastError: GeminiException? = null
         for ((index, model) in models.withIndex()) {
             for (attempt in 1..2) {
                 try {
-                    return GeminiReply(generateOnce(apiKey, model, history), model)
+                    return GeminiReply(generateOnce(apiKey, model, history, audio), model)
                 } catch (error: GeminiException) {
                     lastError = error
                     if (!error.retryable) throw error
@@ -89,7 +101,12 @@ object GeminiClient {
         throw lastError ?: GeminiException("Gemini ne répond pas pour le moment.", false)
     }
 
-    private fun generateOnce(apiKey: String, model: String, history: List<Pair<String, String>>): String {
+    private fun generateOnce(
+        apiKey: String,
+        model: String,
+        history: List<Pair<String, String>>,
+        audio: ByteArray?
+    ): String {
         val contents = JSONArray()
         history.forEach { (role, text) ->
             contents.put(
@@ -97,6 +114,19 @@ object GeminiClient {
                     .put("role", role)
                     .put("parts", JSONArray().put(JSONObject().put("text", text)))
             )
+        }
+        if (audio != null) {
+            val audioParts = JSONArray()
+                .put(JSONObject().put("text", AUDIO_PROMPT))
+                .put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", "audio/wav")
+                            .put("data", Base64.encodeToString(audio, Base64.NO_WRAP))
+                    )
+                )
+            contents.put(JSONObject().put("role", "user").put("parts", audioParts))
         }
         val payload = JSONObject()
             .put(
