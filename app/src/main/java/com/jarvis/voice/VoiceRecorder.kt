@@ -38,6 +38,11 @@ class VoiceRecorder(context: Context) {
     /** Appelé (depuis un thread d'arrière-plan) quand la durée maximale est atteinte. */
     @Volatile var onMaxReached: (() -> Unit)? = null
 
+    /** Mains libres : arrêt automatique quand l'utilisateur se tait (rappels depuis un thread d'arrière-plan). */
+    @Volatile var autoStop = false
+    @Volatile var onSilence: (() -> Unit)? = null
+    @Volatile var onNoSpeech: (() -> Unit)? = null
+
     /** Retourne null si tout va bien, sinon un message d'erreur lisible. */
     fun start(): String? {
         if (recording) return null
@@ -75,24 +80,75 @@ class VoiceRecorder(context: Context) {
         record = audioRecord
         recording = true
         val maxBytes = SAMPLE_RATE * 2 * MAX_SECONDS
+        val auto = autoStop
         thread = Thread {
             val chunk = ByteArray(4096)
-            var reachedMax = false
+            var event = 0 // 1 = durée max, 2 = silence après la parole, 3 = personne n'a parlé
+            var samples = 0L
+            var floorSum = 0.0
+            var floorCount = 0
+            var threshold = 600.0
+            var loudRun = 0
+            var speechStarted = false
+            var lastLoud = 0L
             while (recording) {
                 val read = audioRecord.read(chunk, 0, chunk.size)
                 if (read > 0) {
                     synchronized(pcm) { pcm.write(chunk, 0, read) }
+                    samples += read / 2
                     if (pcm.size() >= maxBytes) {
-                        reachedMax = true
+                        event = 1
                         break
+                    }
+                    if (auto) {
+                        val loudness = level(chunk, read)
+                        if (samples < SAMPLE_RATE * 4 / 10) {
+                            // Les 0,4 premières secondes servent à mesurer le bruit ambiant.
+                            floorSum += loudness
+                            floorCount++
+                            val floor = (floorSum / floorCount).coerceAtMost(1500.0)
+                            threshold = maxOf(floor * 2.5, 500.0)
+                        } else if (loudness > threshold) {
+                            loudRun++
+                            if (loudRun >= 2) speechStarted = true
+                            lastLoud = samples
+                        } else {
+                            loudRun = 0
+                        }
+                        if (speechStarted && samples - lastLoud > SAMPLE_RATE * 14 / 10) {
+                            event = 2
+                            break
+                        }
+                        if (!speechStarted && samples > SAMPLE_RATE * 10) {
+                            event = 3
+                            break
+                        }
                     }
                 } else if (read < 0) {
                     break
                 }
             }
-            if (reachedMax) onMaxReached?.invoke()
+            when (event) {
+                1 -> onMaxReached?.invoke()
+                2 -> onSilence?.invoke()
+                3 -> onNoSpeech?.invoke()
+            }
         }.also { it.start() }
         return null
+    }
+
+    /** Niveau sonore moyen (RMS) d'un bloc de 16 bits. */
+    private fun level(buffer: ByteArray, length: Int): Double {
+        var sum = 0.0
+        var count = 0
+        var i = 0
+        while (i + 1 < length) {
+            val sample = (buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)
+            sum += sample.toDouble() * sample
+            count++
+            i += 2
+        }
+        return if (count == 0) 0.0 else Math.sqrt(sum / count)
     }
 
     /** Arrête l'enregistrement et renvoie le WAV, ou null si c'est trop court. */
