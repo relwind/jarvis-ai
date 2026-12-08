@@ -61,6 +61,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var dictating = false
     private var dictationSeq = 0
     private var partial = ""
+    private val stopConversation = Runnable { ConversationService.stop(this@MainActivity) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -244,6 +245,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             reject(id, "La reconnaissance vocale d'Android est introuvable. Installe ou active l'application Google.")
             return
         }
+        // Écran éteint : le service garde l'app en vie ; il s'arrête après 10 min sans nouvelle écoute.
+        ui.removeCallbacks(stopConversation)
+        ConversationService.start(this)
+        ui.postDelayed(stopConversation, 10 * 60 * 1000L)
         releaseDictation()
         dictating = true
         partial = ""
@@ -423,13 +428,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onPause() {
-        // Tant que le mode écran éteint n'existe pas, le micro est rendu quand on quitte l'écran.
-        if (dictating) endDictation(partial)
+        // Si le service tourne, la conversation continue écran éteint ; sinon on rend le micro.
+        if (dictating && !ConversationService.running) endDictation(partial)
         super.onPause()
     }
 
     override fun onDestroy() {
         destroyed = true
+        ui.removeCallbacks(stopConversation)
+        ConversationService.stop(this)
         releaseDictation()
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) { }
         pool.shutdown()
