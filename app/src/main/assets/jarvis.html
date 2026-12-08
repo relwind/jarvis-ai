@@ -1,0 +1,1135 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}*{box-sizing:border-box}[hidden]{display:none!important}</style>
+</head>
+<body>
+<title>Jarvis</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&display=swap">
+<style>
+/* Layout : barre latérale des discussions + colonne de lecture centrée, composeur ancré en bas */
+:root{
+  --bg:#F7F5F0; --side:#EFECE4; --surface:#FFFFFF; --line:#E2DED3;
+  --fg:#23211C; --muted:#6B675D; --accent:#C2673F; --accent-fg:#FFFFFF;
+  --bubble:#ECE8DE; --code:#F1EEE6; --ok:#2E7D4F; --bad:#B3261E;
+  --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#262522; --side:#1F1E1B; --surface:#302F2B; --line:#3D3B36;
+  --fg:#ECE9E1; --muted:#A8A396; --accent:#D9845E; --accent-fg:#1F1E1B;
+  --bubble:#353430; --code:#1F1E1B; --ok:#7FCB9B; --bad:#F2B8B5; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#262522; --side:#1F1E1B; --surface:#302F2B; --line:#3D3B36;
+  --fg:#ECE9E1; --muted:#A8A396; --accent:#D9845E; --accent-fg:#1F1E1B;
+  --bubble:#353430; --code:#1F1E1B; --ok:#7FCB9B; --bad:#F2B8B5; color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.6}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{display:flex;height:100%}
+aside{width:264px;flex-shrink:0;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px;padding:16px 12px;padding-left:max(12px,env(safe-area-inset-left,0px))}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px}
+.brand b{font-family:var(--serif);font-weight:500;font-size:22px;letter-spacing:.02em}
+.mark{flex-shrink:0}
+.mark .core{transform-origin:center;animation:breathe 4s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.thinking .ring{transform-origin:center;animation:spin 2.4s linear infinite}
+@media (prefers-reduced-motion:reduce){.mark .core,.thinking .ring{animation:none}}
+.new{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:500}
+.new:hover{border-color:var(--accent)}
+.label{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:0 8px}
+.list{display:flex;flex-direction:column;gap:2px;overflow-y:auto;flex:1;min-height:0}
+.item{display:flex;align-items:center;gap:4px;border-radius:8px}
+.item button.open{flex:1;min-width:0;text-align:left;background:none;border:0;padding:9px 10px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.item.on button.open{background:var(--bubble);color:var(--fg)}
+.item button.open:hover{color:var(--fg)}
+.item button.del{background:none;border:0;width:32px;height:32px;border-radius:6px;color:var(--muted);opacity:0}
+.item:hover button.del,.item button.del:focus-visible{opacity:1}
+@media (hover:none){.item button.del{opacity:1}}
+.foot{font-size:12px;color:var(--muted);padding:0 8px}
+main{flex:1;min-width:0;display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:8px;padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));min-height:56px}
+header h1{font-size:15px;font-weight:500;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.engine{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 10px;white-space:nowrap;background:none;min-height:32px}
+.engine:hover{color:var(--fg);border-color:var(--accent)}
+.menu{display:none;background:none;border:0;width:44px;height:44px;border-radius:10px}
+.iconbtn{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--muted);flex-shrink:0}
+.iconbtn:hover{color:var(--fg);border-color:var(--accent)}
+.iconbtn.live{color:var(--accent);border-color:var(--accent)}
+.scroll{flex:1;overflow-y:auto;min-height:0}
+.col{max-width:740px;margin:0 auto;padding-block:16px 24px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.welcome{display:flex;flex-direction:column;align-items:center;text-align:center;gap:20px;padding-top:10vh}
+.welcome h2{font-family:var(--serif);font-weight:400;font-size:clamp(30px,5vw,42px);line-height:1.15;margin:0;text-wrap:balance}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:600px}
+.chips button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:9px 16px;min-height:40px;font-size:14px;color:var(--muted)}
+.chips button:hover{color:var(--fg);border-color:var(--accent)}
+.msgs{display:flex;flex-direction:column;gap:28px}
+.me{align-self:flex-end;max-width:80%;background:var(--bubble);border-radius:16px;padding:10px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ai{display:flex;gap:14px;align-items:flex-start}
+.ai .body{flex:1;min-width:0;font-family:var(--serif);font-size:var(--read,17px);line-height:1.65;overflow-wrap:anywhere}
+.ai .body p{margin:0 0 .8em}.ai .body p:last-child{margin-bottom:0}
+.ai .body h3{font-family:var(--sans);font-size:16px;font-weight:600;margin:1em 0 .4em}
+.ai .body ul,.ai .body ol{margin:0 0 .8em;padding-left:1.3em}
+.ai .body code{font-family:var(--mono);font-size:.82em;background:var(--code);padding:.1em .35em;border-radius:5px}
+.ai .body pre{background:var(--code);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;font-size:14px;line-height:1.5}
+.ai .body pre code{background:none;padding:0}
+.ai .wait{color:var(--muted);font-family:var(--sans);font-size:15px}
+.ai .note{font-family:var(--sans);font-size:13px;color:var(--muted);margin-top:6px}
+.tools{display:flex;gap:4px;margin-top:8px;font-family:var(--sans)}
+.tools button{background:none;border:0;border-radius:6px;padding:4px 8px;font-size:13px;color:var(--muted);min-height:32px}
+.tools button:hover{background:var(--bubble);color:var(--fg)}
+.composer{padding-block:0 max(16px,env(safe-area-inset-bottom,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.box{max-width:740px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px 12px 10px 16px;box-shadow:0 2px 10px rgba(40,30,10,.05)}
+.box:focus-within{border-color:var(--accent)}
+textarea{width:100%;border:0;background:none;resize:none;outline:none;color:var(--fg);font:inherit;font-size:16px;max-height:200px;min-height:28px}
+textarea::placeholder,input::placeholder{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.left{display:flex;align-items:center;gap:8px;min-width:0}
+.hint{font-size:12px;color:var(--muted)}
+.send{width:40px;height:40px;border-radius:10px;border:0;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;flex-shrink:0}
+.send:disabled{opacity:.4;cursor:default}
+.banner{max-width:740px;margin:0 auto 10px;font-size:13px;color:var(--muted);text-align:center}
+.banner button{background:none;border:0;color:var(--accent);text-decoration:underline;padding:0;font-size:13px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.scrim{display:none}
+
+/* Mode vocal */
+.voice{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;text-align:center;padding:max(24px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(24px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));overflow-y:auto}
+.orb{position:relative;width:200px;height:200px;display:grid;place-items:center;flex-shrink:0}
+.orb .halo{position:absolute;inset:0;border-radius:50%;border:1.5px dashed var(--accent);opacity:.5}
+.orb .glow{position:absolute;width:120px;height:120px;border-radius:50%;background:var(--accent);opacity:.18;transition:transform .3s}
+.orb .dot{width:76px;height:76px;border-radius:50%;background:var(--accent);transition:transform .3s}
+.voice[data-state="listen"] .glow{animation:pulse 1.2s ease-in-out infinite}
+.voice[data-state="think"] .halo{animation:spin 2.4s linear infinite}
+.voice[data-state="speak"] .dot{animation:talk .5s ease-in-out infinite alternate}
+.voice[data-state="speak"] .glow{transform:scale(1.35)}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.45)}}
+@keyframes talk{from{transform:scale(.92)}to{transform:scale(1.1)}}
+@media (prefers-reduced-motion:reduce){.voice .halo,.voice .glow,.voice .dot{animation:none!important}}
+.vlink{display:flex;align-items:center;gap:14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0;flex-wrap:wrap;justify-content:center}
+.vlink span{display:inline-flex;align-items:center;gap:6px}
+.dotok{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);flex-shrink:0}
+.dotoff{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--muted);flex-shrink:0}
+.vstate{font-family:var(--serif);font-size:28px;margin:0}
+.vtext{max-width:560px;color:var(--muted);font-size:15px;max-height:26vh;overflow-y:auto;margin:0;white-space:pre-wrap}
+.vbar{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
+.vbar button{min-height:48px;padding:0 20px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-weight:500;display:flex;align-items:center;gap:8px}
+.vbar .talk{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);min-width:150px;justify-content:center}
+.vbar .talk[aria-pressed="true"]{outline:3px solid var(--accent);outline-offset:3px}
+#handsBtn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.vtip{max-width:460px;font-size:13px;color:var(--muted);margin:0}
+.vform{display:flex;gap:8px;width:100%;max-width:520px}
+.vform input{flex:1;min-width:0;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:16px;padding:0 14px}
+
+/* Paramètres */
+.sheet{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.35);display:flex;justify-content:flex-end}
+.panel{width:min(440px,100%);height:100%;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.phead{display:flex;align-items:center;justify-content:space-between;padding:16px max(16px,env(safe-area-inset-right,0px)) 12px 20px;padding-top:max(16px,env(safe-area-inset-top,0px));border-bottom:1px solid var(--line)}
+.phead h2{font-family:var(--serif);font-weight:500;font-size:24px;margin:0}
+.pbody{flex:1;overflow-y:auto;padding:4px max(16px,env(safe-area-inset-right,0px)) max(32px,env(safe-area-inset-bottom,0px)) 20px;display:flex;flex-direction:column;gap:8px}
+details.group{border-bottom:1px solid var(--line);padding-block:6px 16px}
+details.group>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:48px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+details.group>summary::-webkit-details-marker{display:none}
+details.group>summary::after{content:"";width:8px;height:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin-right:6px;transition:transform .2s}
+details.group[open]>summary::after{transform:rotate(-135deg)}
+.gbody{display:flex;flex-direction:column;gap:16px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field>label,.field>.flabel{font-weight:500;font-size:14px}
+.field small,.status{color:var(--muted);font-size:13px;line-height:1.45}
+.status.ok{color:var(--ok)}.status.bad{color:var(--bad)}
+.field input[type=text],.field input[type=password],.field select,.field textarea{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:15px;padding:8px 12px;width:100%}
+.field textarea{min-height:96px;resize:vertical;max-height:none}
+.keyrow{display:flex;gap:8px}.keyrow input{flex:1;min-width:0}
+.seg{display:flex;background:var(--side);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{flex:1;border:0;background:none;padding:8px 4px;border-radius:7px;font-size:14px;color:var(--muted);min-height:38px}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px}
+.switch>span{display:flex;flex-direction:column;gap:2px;font-weight:500;font-size:14px}
+.switch small{font-weight:400;color:var(--muted);font-size:13px}
+.switch input{width:20px;height:20px;accent-color:var(--accent);flex-shrink:0}
+.range{display:flex;align-items:center;gap:12px}
+.range input{flex:1;accent-color:var(--accent)}
+.range output{font-variant-numeric:tabular-nums;min-width:44px;text-align:right;color:var(--muted)}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:500}
+.btn:hover{border-color:var(--accent)}
+.btn:disabled{opacity:.5;cursor:default}
+.danger{color:var(--bad)}
+.skills{display:flex;flex-direction:column;gap:2px}
+.skill{display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 0;border-top:1px solid var(--line)}
+.skill:first-child{border-top:0}
+.skill span{flex:1;min-width:0;display:flex;flex-direction:column}
+.skill b{font-weight:500;font-size:14px}
+.skill small{color:var(--muted);font-size:12px}
+.skill input{width:20px;height:20px;accent-color:var(--accent)}
+.diag{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;font-size:14px;margin:0}
+.diag dt{color:var(--muted)}.diag dd{margin:0;display:flex;align-items:center;gap:6px;justify-content:flex-end}
+
+@media (max-width:760px){
+  aside{position:fixed;inset:0 auto 0 0;z-index:20;transform:translateX(-100%);transition:transform .2s;padding-top:max(16px,env(safe-area-inset-top,0px))}
+  .app.nav aside{transform:none}
+  .app.nav .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:15}
+  .menu{display:grid;place-items:center}
+  .me{max-width:90%}
+  .hint{display:none}
+  .engine{display:none}
+}
+</style>
+
+<div class="app" id="app">
+  <aside id="side" aria-label="Discussions">
+    <div class="brand">
+      <svg class="mark" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13.5" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="2 4"/><circle class="core" cx="15" cy="15" r="7" fill="var(--accent)"/></svg>
+      <b class="aname">Jarvis</b>
+    </div>
+    <button class="new" id="newBtn" type="button">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+      Nouvelle discussion
+    </button>
+    <div class="label">Récentes</div>
+    <div class="list" id="list"></div>
+    <div class="foot">Les discussions restent sur cet appareil.</div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <main>
+    <header>
+      <button class="menu" id="menuBtn" type="button" aria-label="Afficher les discussions">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
+      </button>
+      <h1 id="title">Nouvelle discussion</h1>
+      <button class="engine" id="engineChip" type="button" title="Changer de cerveau"></button>
+      <button class="iconbtn" id="voiceBtn" type="button" aria-label="Mode vocal" title="Mode vocal">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 7v4M6 4.5v9M9 2.5v13M12 5v8M15 7.5v3"/></svg>
+      </button>
+      <button class="iconbtn" id="setBtn" type="button" aria-label="Paramètres" title="Paramètres">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h7M14 5h1M3 13h1M8 13h7M3 9h3M10 9h5"/><circle cx="12" cy="5" r="1.8"/><circle cx="6" cy="13" r="1.8"/><circle cx="8" cy="9" r="1.8"/></svg>
+      </button>
+    </header>
+    <div class="scroll" id="scroll">
+      <div class="col">
+        <div class="welcome" id="welcome">
+          <svg class="mark" width="56" height="56" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13.5" fill="none" stroke="var(--accent)" stroke-width="1" stroke-dasharray="2 4"/><circle class="core" cx="15" cy="15" r="7" fill="var(--accent)"/></svg>
+          <h2 id="greet">Bonjour. Sur quoi avance-t-on ?</h2>
+          <div class="chips" id="chips">
+            <button type="button">Aide-moi à réviser mes cours</button>
+            <button type="button">Explique-moi un sujet simplement</button>
+            <button type="button">Fais-moi une dictée</button>
+            <button type="button">Corrige et améliore mon texte</button>
+          </div>
+        </div>
+        <div class="msgs" id="msgs" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="composer">
+      <p class="banner" id="banner" hidden></p>
+      <form class="box" id="form">
+        <label for="input" class="sr">Ton message</label>
+        <textarea id="input" rows="1" placeholder="Écris à Jarvis…"></textarea>
+        <div class="row">
+          <div class="left">
+            <button class="iconbtn" id="micBtn" type="button" aria-label="Dicter" title="Dicter" hidden>
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6.5" y="2" width="5" height="9" rx="2.5"/><path d="M3.5 8.5a5.5 5.5 0 0 0 11 0M9 14v2"/></svg>
+            </button>
+            <span class="hint">Entrée pour envoyer · Maj+Entrée pour aller à la ligne</span>
+          </div>
+          <button class="send" id="sendBtn" type="submit" aria-label="Envoyer" disabled></button>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="phead">
+      <h2 id="setTitle">Paramètres de <span class="aname">Jarvis</span></h2>
+      <button class="iconbtn" id="setClose" type="button" aria-label="Fermer les paramètres">
+        <svg width="16" height="16" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="pbody">
+
+      <details class="group" open>
+        <summary>Cerveau et connexion</summary>
+        <div class="gbody">
+          <div class="field">
+            <span class="flabel" id="brainLbl">Cerveau utilisé</span>
+            <div class="seg" role="group" aria-labelledby="brainLbl" id="brainSeg">
+              <button type="button" data-v="claude">Claude</button>
+              <button type="button" data-v="gemini">Gemini</button>
+              <button type="button" data-v="local">Local</button>
+            </div>
+            <p class="status" id="brainStatus"></p>
+          </div>
+
+          <div class="field" data-brain="claude">
+            <span class="flabel" id="tierLbl">Mode de réflexion</span>
+            <div class="seg" role="group" aria-labelledby="tierLbl" id="tierSeg">
+              <button type="button" data-v="quick">Rapide</button>
+              <button type="button" data-v="default">Réfléchi</button>
+              <button type="button" data-v="complex">Expert</button>
+            </div>
+          </div>
+
+          <div class="field" data-brain="claude">
+            <label for="cKey">Clé API Claude (app Android)</label>
+            <div class="keyrow">
+              <input type="password" id="cKey" autocomplete="off" spellcheck="false" placeholder="Colle ta clé ici">
+              <button class="btn" id="cSave" type="button">Enregistrer</button>
+            </div>
+            <small>Crée-la sur console.anthropic.com. Elle est chiffrée sur ce téléphone et envoyée seulement à Anthropic.</small>
+            <p class="status" id="cStatus"></p>
+          </div>
+
+          <div class="field" data-brain="gemini">
+            <label for="gKey">Clé API Gemini</label>
+            <div class="keyrow">
+              <input type="password" id="gKey" autocomplete="off" spellcheck="false" placeholder="Colle ta clé ici">
+              <button class="btn" id="gShow" type="button">Afficher</button>
+            </div>
+            <small>La clé reste enregistrée sur cet appareil uniquement.</small>
+          </div>
+          <div class="field" data-brain="gemini">
+            <label for="gModel">Modèle Gemini</label>
+            <input type="text" id="gModel" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field" data-brain="gemini">
+            <button class="btn" id="gTest" type="button">Tester la connexion Gemini</button>
+            <p class="status" id="gStatus"></p>
+          </div>
+
+          <div class="field" data-brain="local">
+            <div class="btns">
+              <button class="btn" id="localLoad" type="button">Charger le cerveau local</button>
+              <button class="btn" id="localCheck" type="button">Vérifier l'état</button>
+            </div>
+            <p class="status" id="localStatus">Le cerveau local tourne dans l'app Android.</p>
+          </div>
+        </div>
+      </details>
+
+      <details class="group" open>
+        <summary>Micro et voix</summary>
+        <div class="gbody">
+          <div class="field">
+            <label for="sStt">Reconnaissance vocale</label>
+            <select id="sStt">
+              <option value="auto">Automatique (meilleure disponible)</option>
+              <option value="native">Android natif / Whisper (via l'app)</option>
+              <option value="web">Navigateur</option>
+              <option value="keyboard">Dictée du clavier uniquement</option>
+            </select>
+            <p class="status" id="sttStatus"></p>
+          </div>
+          <div class="field">
+            <label for="sLang">Langue parlée</label>
+            <select id="sLang">
+              <option value="fr-FR">Français</option>
+              <option value="en-US">Anglais</option>
+            </select>
+          </div>
+          <div class="field">
+            <button class="btn" id="micTest" type="button">Tester le micro</button>
+            <p class="status" id="micStatus"></p>
+          </div>
+          <div class="field">
+            <label for="sTts">Synthèse vocale</label>
+            <select id="sTts">
+              <option value="auto">Automatique</option>
+              <option value="native">Voix Android (via l'app)</option>
+              <option value="web">Voix du navigateur</option>
+            </select>
+          </div>
+          <div class="field" id="voiceField">
+            <label for="sVoice">Voix du navigateur</label>
+            <select id="sVoice"></select>
+          </div>
+          <div class="field">
+            <label for="sRate">Vitesse</label>
+            <div class="range"><input type="range" id="sRate" min="0.6" max="1.6" step="0.1"><output id="rateOut" for="sRate"></output></div>
+          </div>
+          <button class="btn" id="testVoice" type="button">Tester la voix française</button>
+          <label class="switch" for="sHands"><span>Mains libres<small>Après chaque réponse, Jarvis se remet à écouter</small></span><input type="checkbox" id="sHands"></label>
+          <label class="switch" for="sAuto"><span>Lire les réponses à voix haute<small>Même en dehors du mode vocal</small></span><input type="checkbox" id="sAuto"></label>
+          <label class="switch" for="sShort"><span>Réponses courtes en mode vocal<small>Pour une conversation naturelle</small></span><input type="checkbox" id="sShort"></label>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Compétences</summary>
+        <div class="gbody">
+          <div class="skills" id="skills"></div>
+          <div class="field">
+            <button class="btn" id="skillSync" type="button">Synchroniser le catalogue</button>
+            <p class="status" id="skillStatus"></p>
+          </div>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Assistant</summary>
+        <div class="gbody">
+          <div class="field">
+            <label for="sName">Nom de l'IA</label>
+            <input type="text" id="sName" maxlength="24" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="sCustom">Instructions personnelles</label>
+            <textarea id="sCustom" maxlength="1500" placeholder="Ex. : Je suis en terminale. Tutoie-moi et donne des exemples concrets."></textarea>
+            <small>Ce que Jarvis doit savoir sur toi ou sur la façon de te répondre.</small>
+          </div>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Apparence</summary>
+        <div class="gbody">
+          <div class="field">
+            <span class="flabel" id="themeLbl">Thème</span>
+            <div class="seg" role="group" aria-labelledby="themeLbl" id="themeSeg">
+              <button type="button" data-v="system">Automatique</button>
+              <button type="button" data-v="light">Clair</button>
+              <button type="button" data-v="dark">Sombre</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="flabel" id="sizeLbl">Taille du texte</span>
+            <div class="seg" role="group" aria-labelledby="sizeLbl" id="sizeSeg">
+              <button type="button" data-v="14">Petite</button>
+              <button type="button" data-v="15">Normale</button>
+              <button type="button" data-v="17">Grande</button>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Diagnostic</summary>
+        <div class="gbody">
+          <dl class="diag" id="diag"></dl>
+          <button class="btn" id="diagRefresh" type="button">Actualiser</button>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Données</summary>
+        <div class="gbody">
+          <small style="color:var(--muted);font-size:13px">Discussions et réglages sont gardés uniquement sur cet appareil.</small>
+          <div class="btns">
+            <button class="btn" id="copyCfg" type="button">Copier la configuration</button>
+            <button class="btn danger" id="wipe" type="button">Supprimer toutes les discussions</button>
+          </div>
+          <p class="status" id="dataStatus"></p>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<div class="voice" id="voice" data-state="idle" role="dialog" aria-modal="true" aria-label="Mode vocal" hidden>
+  <p class="vlink" id="vlink"></p>
+  <div class="orb" aria-hidden="true"><div class="halo"></div><div class="glow"></div><div class="dot"></div></div>
+  <p class="vstate" id="vstate" aria-live="polite">Je t'écoute quand tu veux</p>
+  <p class="vtext" id="vtext"></p>
+  <div class="vbar">
+    <button class="talk" id="talkBtn" type="button" aria-pressed="false">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6.5" y="2" width="5" height="9" rx="2.5"/><path d="M3.5 8.5a5.5 5.5 0 0 0 11 0M9 14v2"/></svg>
+      <span id="talkLabel">Parler</span>
+    </button>
+    <button id="handsBtn" type="button" aria-pressed="true">Mains libres</button>
+    <button id="hushBtn" type="button">Couper la voix</button>
+    <button id="closeVoice" type="button">Quitter</button>
+  </div>
+  <form class="vform" id="vform">
+    <label for="vinput" class="sr">Message à dire à Jarvis</label>
+    <input id="vinput" type="text" placeholder="Ou écris, et Jarvis te répond à voix haute" autocomplete="off">
+    <button class="send" type="submit" aria-label="Envoyer"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 15V3M4 8l5-5 5 5"/></svg></button>
+  </form>
+  <p class="vtip" id="vtip" hidden>Aucun micro utilisable ici. Appuie sur le micro de ton clavier pour dicter dans le champ ci-dessus : Jarvis te répondra à voix haute. Dans l'app Android, active le pont natif pour parler directement.</p>
+</div>
+
+<script>
+(function(){
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* =====================================================================
+   1. CONFIGURATION — structure versionnée, prête pour l'intégration
+   ===================================================================== */
+const KEY = "nova.chats.v1", SKEY = "nova.settings.v1";
+const DEF = {
+  v: 2,
+  name: "Jarvis", custom: "",
+  brain: "claude",                       // "claude" | "gemini" | "local"
+  tier: "quick",                         // Claude : "quick" (Haiku) | "default" | "complex" (Sonnet)
+  gemini: { key: "", model: "gemini-2.5-flash" },
+  stt: "auto", lang: "fr-FR",            // stt : "auto" | "native" | "web" | "keyboard"
+  tts: "auto", voiceName: "", rate: 1,   // tts : "auto" | "native" | "web"
+  handsFree: true, autoRead: false, voiceShort: true,
+  skills: {},                            // { idCompetence: true/false }
+  theme: "system", size: 15
+};
+function loadS(){
+  let s; try{ s = JSON.parse(localStorage.getItem(SKEY)) || {}; }catch(e){ s = {}; }
+  const out = Object.assign({}, DEF, s);
+  out.gemini = Object.assign({}, DEF.gemini, s.gemini || {});
+  out.skills = Object.assign({}, s.skills || {});
+  if(out.name === "NOVA") out.name = "Jarvis";
+  out.v = DEF.v;
+  return out;
+}
+var S = loadS();
+function saveS(){ try{ localStorage.setItem(SKEY, JSON.stringify(S)); }catch(e){} }
+
+/* =====================================================================
+   2. PONT ANDROID — window.JarvisNative.call(methode, argsJson, idAppel)
+      Le natif répond avec JarvisBridge._resolve(id, json) / _reject(id, msg)
+      et envoie des évènements avec JarvisBridge._emit(nom, json).
+   ===================================================================== */
+const Bridge = (function(){
+  const N = window.JarvisNative;
+  let seq = 0; const pend = new Map(); const subs = {};
+  const parse = j => { if(typeof j !== "string") return j; try{ return JSON.parse(j); }catch(e){ return j; } };
+  window.JarvisBridge = {
+    _resolve(id, json){ const p = pend.get(id); if(!p) return; pend.delete(id); clearTimeout(p.t); p.res(parse(json)); },
+    _reject(id, msg){ const p = pend.get(id); if(!p) return; pend.delete(id); clearTimeout(p.t); p.rej(new Error(msg || "Erreur dans l'app")); },
+    _emit(ev, json){ const d = parse(json); (subs[ev] || []).slice().forEach(f => { try{ f(d); }catch(e){} }); }
+  };
+  return {
+    available: !!(N && typeof N.call === "function"),
+    call(method, args, timeout){
+      if(!this.available) return Promise.reject(new Error("L'app Android n'est pas reliée"));
+      const id = "c" + (++seq);
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => { if(pend.has(id)){ pend.delete(id); rej(new Error("L'app n'a pas répondu à temps")); } }, timeout || 60000);
+        pend.set(id, {res, rej, t});
+        try{ N.call(method, JSON.stringify(args || {}), id); }catch(e){ pend.delete(id); clearTimeout(t); rej(e); }
+      });
+    },
+    on(ev, f){ (subs[ev] = subs[ev] || []).push(f); return () => { subs[ev] = (subs[ev] || []).filter(x => x !== f); }; }
+  };
+})();
+// Ce que l'app native sait faire (rempli par getInfo)
+const Native = { stt:false, tts:false, local:false, skills:false, claude:false, claudeKey:false, version:"" };
+
+/* =====================================================================
+   3. CERVEAUX — même interface : ask(systeme, tours, {signal, onText})
+   ===================================================================== */
+let sample = null;
+const Brains = {
+  claude: {
+    label: "Claude",
+    status(){
+      if(Bridge.available && Native.claude) return Native.claudeKey ? ["ok","Claude relié (clé enregistrée)."] : ["bad","Ajoute ta clé API Claude dans les paramètres."];
+      return sample ? ["ok","Connecté à Claude."] : ["bad","Claude répond seulement quand la page est ouverte dans Claude."];
+    },
+    async ask(sys, turns, o){
+      if(Bridge.available && Native.claude){
+        const off = Bridge.on("claudeText", d => { if(d && d.text && o.onText) o.onText({text:String(d.text)}); });
+        try{
+          const r = await Bridge.call("claudeGenerate", {system:sys, turns, tier:S.tier}, 120000);
+          const text = String((r && r.text) || "").trim();
+          if(!text) throw {code:"empty_completion"};
+          return { text, truncated:false };
+        }catch(e){
+          if(e && e.code) throw e;
+          throw {code:"api", message:(e && e.message) || "Claude n'a pas répondu."};
+        }finally{ off(); }
+      }
+      if(!sample) throw {code:"unavailable", message:"Claude n'est pas accessible ici. Choisis Gemini ou le cerveau local dans les paramètres."};
+      return sample([{role:"user", content:sys}, ...turns], {cache:false, signal:o.signal, modelTier:S.tier, onText:o.onText});
+    }
+  },
+  gemini: {
+    label: "Gemini",
+    status(){ return S.gemini.key.trim() ? ["", "Clé enregistrée. Teste la connexion pour vérifier."] : ["bad","Ajoute ta clé API Gemini."]; },
+    async ask(sys, turns, o){
+      const key = S.gemini.key.trim();
+      if(!key) throw {code:"config", message:"Ajoute ta clé API Gemini dans les paramètres."};
+      const model = (S.gemini.model || DEF.gemini.model).trim();
+      let res;
+      try{
+        res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+          method:"POST", signal:o.signal,
+          headers:{ "Content-Type":"application/json", "x-goog-api-key":key },
+          body: JSON.stringify({
+            systemInstruction:{ parts:[{text:sys}] },
+            contents: turns.map(t => ({ role: t.role === "assistant" ? "model" : "user", parts:[{text:t.content}] }))
+          })
+        });
+      }catch(e){
+        if(e && e.name === "AbortError") throw {code:"cancelled"};
+        throw {code:"network", message:"Impossible de joindre Gemini. Dans Claude, c'est bloqué par sécurité ; dans ton app, vérifie la connexion internet."};
+      }
+      const j = await res.json().catch(() => ({}));
+      if(!res.ok) throw {code:"api", message:"Gemini a refusé la demande (" + res.status + ") : " + ((j.error && j.error.message) || "erreur inconnue")};
+      const cand = (j.candidates || [])[0] || {};
+      const text = ((cand.content && cand.content.parts) || []).map(p => p.text || "").join("").trim();
+      if(!text) throw {code:"empty_completion"};
+      o.onText && o.onText({text});
+      return { text, truncated: cand.finishReason === "MAX_TOKENS" };
+    }
+  },
+  local: {
+    label: "Cerveau local",
+    status(){
+      if(!Bridge.available) return ["bad","Disponible seulement dans l'app Android."];
+      return Native.local ? ["ok","Cerveau local prêt."] : ["","Le cerveau local n'est pas encore chargé."];
+    },
+    async ask(sys, turns){
+      if(!Bridge.available) throw {code:"config", message:"Le cerveau local fonctionne seulement dans l'app Android."};
+      const r = await Bridge.call("localGenerate", {system:sys, turns}, 180000);
+      const text = String((r && r.text) || "").trim();
+      if(!text) throw {code:"empty_completion"};
+      return { text, truncated: !!(r && r.truncated) };
+    }
+  }
+};
+
+/* =====================================================================
+   4. COMPÉTENCES (skills) — catalogue de base + catalogue de l'app
+   ===================================================================== */
+let Skills = [
+  {id:"conversation", name:"Conversation naturelle", version:"1.0.0", category:"conversation",
+   prompt:"Converse de façon naturelle et relance la discussion quand c'est utile."},
+  {id:"coach-etude", name:"Coach d'étude", version:"1.0.0", category:"education",
+   prompt:"Quand l'utilisateur étudie, explique étape par étape, propose de petits exercices et vérifie qu'il a compris."},
+  {id:"devoirs", name:"Compréhension et dictée des devoirs", version:"1.0.0", category:"education",
+   prompt:"Aide à comprendre les consignes des devoirs. Si on te demande une dictée, dicte une phrase à la fois et attends la réponse avant de corriger."}
+];
+function skillOn(s){ return S.skills[s.id] !== false; }
+
+const RULES = "Tu es {NAME}, un assistant IA. Ton style : clair (la réponse courte d'abord, le détail ensuite), chaleureux (ton direct et bienveillant), précis (tu dis ce que tu sais et ce que tu ne sais pas). Réponds dans la langue de l'utilisateur, en français par défaut. Tu peux utiliser un Markdown simple : **gras**, listes, titres ###, `code` et blocs ```.";
+function rules(){
+  let r = RULES.replace("{NAME}", S.name || "Jarvis");
+  const on = Skills.filter(skillOn).filter(s => s.prompt);
+  if(on.length) r += "\n\nCompétences actives :\n" + on.map(s => "- " + s.name + " : " + s.prompt).join("\n");
+  if(S.custom.trim()) r += "\n\nInstructions de l'utilisateur à respecter :\n" + S.custom.trim();
+  if(voiceOpen && S.voiceShort) r += "\n\nMode vocal : ta réponse sera lue à voix haute. Réponds en 1 à 3 phrases parlées, sans Markdown, sans liste ni code, comme dans une conversation.";
+  return r;
+}
+
+/* =====================================================================
+   5. DISCUSSIONS
+   ===================================================================== */
+const app=$("app"), list=$("list"), msgs=$("msgs"), welcome=$("welcome"), input=$("input"),
+      sendBtn=$("sendBtn"), form=$("form"), scroll=$("scroll"), banner=$("banner"), titleEl=$("title");
+let chats = (function(){ try{ return JSON.parse(localStorage.getItem(KEY)) || []; }catch(e){ return []; } })();
+let current = null, ctl = null;
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(chats.slice(0,40))); }catch(e){} }
+function chat(){ return chats.find(c => c.id === current); }
+
+const hr = new Date().getHours();
+$("greet").textContent = (hr>=5 && hr<18 ? "Bonjour." : "Bonsoir.") + " Sur quoi avance-t-on ?";
+
+function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
+function inline(s){
+  return s.replace(/`([^`]+)`/g,"<code>$1</code>")
+          .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+          .replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>");
+}
+function md(src){
+  const parts = esc(src).split(/```/); let out = "";
+  parts.forEach((p,i) => {
+    if(i%2===1){ out += "<pre><code>" + p.replace(/^[a-zA-Z0-9_-]*\n/,"") + "</code></pre>"; return; }
+    p.split(/\n{2,}/).forEach(block => {
+      const b = block.trim(); if(!b) return;
+      const lines = b.split("\n");
+      if(lines.every(l => /^\s*[-*•] /.test(l))) out += "<ul>" + lines.map(l => "<li>" + inline(l.replace(/^\s*[-*•] /,"")) + "</li>").join("") + "</ul>";
+      else if(lines.every(l => /^\s*\d+[.)] /.test(l))) out += "<ol>" + lines.map(l => "<li>" + inline(l.replace(/^\s*\d+[.)] /,"")) + "</li>").join("") + "</ol>";
+      else if(/^#{1,4} /.test(b) && lines.length===1) out += "<h3>" + inline(b.replace(/^#+ /,"")) + "</h3>";
+      else out += "<p>" + lines.map(inline).join("<br>") + "</p>";
+    });
+  });
+  return out;
+}
+
+const MARK = '<svg class="mark" width="28" height="28" viewBox="0 0 30 30" aria-hidden="true"><circle class="ring" cx="15" cy="15" r="13.5" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="2 4"/><circle class="core" cx="15" cy="15" r="7" fill="var(--accent)"/></svg>';
+
+function renderList(){
+  list.textContent = "";
+  chats.forEach(c => {
+    const row = document.createElement("div"); row.className = "item" + (c.id===current ? " on" : "");
+    const b = document.createElement("button"); b.type="button"; b.className="open"; b.textContent = c.title;
+    b.onclick = () => { if(ctl) return; current=c.id; app.classList.remove("nav"); render(); };
+    const d = document.createElement("button"); d.type="button"; d.className="del"; d.setAttribute("aria-label","Supprimer « " + c.title + " »");
+    d.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>';
+    d.onclick = () => { if(ctl) return; chats = chats.filter(x => x.id!==c.id); if(current===c.id) current=null; save(); render(); };
+    row.append(b,d); list.append(row);
+  });
+}
+function addAi(text, opts){
+  opts = opts || {};
+  const wrap = document.createElement("div"); wrap.className = "ai" + (opts.thinking ? " thinking" : "");
+  wrap.innerHTML = MARK;
+  const body = document.createElement("div"); body.className = "body";
+  body.innerHTML = opts.thinking ? '<span class="wait">Réflexion…</span>' : md(text);
+  wrap.append(body);
+  if(opts.note){ const n=document.createElement("div"); n.className="note"; n.textContent=opts.note; body.append(n); }
+  if(!opts.thinking && text){
+    const t = document.createElement("div"); t.className="tools";
+    if(TTS.available()){ const sp=document.createElement("button"); sp.type="button"; sp.textContent="Écouter"; sp.onclick=()=>TTS.speak(text); t.append(sp); }
+    const cp = document.createElement("button"); cp.type="button"; cp.textContent="Copier";
+    cp.onclick = async () => {
+      try{ await navigator.clipboard.writeText(text); cp.textContent="Copié"; }
+      catch(e){ const r=document.createRange(); r.selectNodeContents(body); const s=getSelection(); s.removeAllRanges(); s.addRange(r); cp.textContent="Texte sélectionné"; }
+      setTimeout(() => cp.textContent="Copier", 1500);
+    };
+    t.append(cp); body.append(t);
+  }
+  msgs.append(wrap); return {wrap, body};
+}
+function addMe(text){ const d=document.createElement("div"); d.className="me"; d.textContent=text; msgs.append(d); }
+function render(){
+  renderList();
+  msgs.textContent = "";
+  const c = chat();
+  welcome.hidden = !!(c && c.turns.length);
+  titleEl.textContent = c ? c.title : "Nouvelle discussion";
+  if(c) c.turns.forEach(t => t.role==="user" ? addMe(t.content) : addAi(t.content, {note:t.note}));
+  scroll.scrollTop = scroll.scrollHeight;
+  updateSend();
+}
+const ICON_SEND = '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 15V3M4 8l5-5 5 5"/></svg>';
+const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2" width="10" height="10" rx="2" fill="currentColor"/></svg>';
+function updateSend(){
+  if(ctl){ sendBtn.disabled=false; sendBtn.setAttribute("aria-label","Arrêter"); sendBtn.innerHTML=ICON_STOP; }
+  else { sendBtn.disabled = !input.value.trim(); sendBtn.setAttribute("aria-label","Envoyer"); sendBtn.innerHTML=ICON_SEND; }
+}
+
+const ERR = {
+  not_granted:"Tu n'as pas autorisé cette page à utiliser Claude. Recharge la page pour qu'elle te le redemande.",
+  sampling_disabled:"Claude n'est pas disponible pour ce compte.",
+  rate_limited:"Trop de messages d'un coup ou limite d'utilisation atteinte. Réessaie dans un moment.",
+  session_expired:"Ta session a expiré : reconnecte-toi puis réessaie.",
+  refused:"Jarvis n'a pas pu répondre à cette demande. Essaie de la formuler autrement.",
+  prompt_too_large:"La discussion est trop longue. Commence une nouvelle discussion.",
+  empty_completion:"Aucune réponse reçue. Reformule ta demande."
+};
+function errText(e){ return (e && e.message && !ERR[e.code] && e.code!=="upstream_error") ? e.message : (ERR[e && e.code] || "La connexion a échoué. Renvoie ton message pour réessayer."); }
+
+async function send(text){
+  if(ctl) return;
+  let c = chat();
+  if(!c){ c = {id:Date.now().toString(36), title:text.slice(0,48), turns:[]}; chats.unshift(c); current=c.id; }
+  c.turns.push({role:"user", content:text});
+  save(); render();
+  setV("think","Réflexion…","");
+  const {wrap, body} = addAi("", {thinking:true});
+  scroll.scrollTop = scroll.scrollHeight;
+  ctl = new AbortController(); updateSend();
+  const myCtl = ctl;
+  let hist = c.turns.slice(-20).filter(t => t.content).map(t => ({role:t.role, content:t.content}));
+  while(hist.length && hist[0].role!=="user") hist.shift();
+  const brain = Brains[S.brain] || Brains.claude;
+  const stop = new Promise((_, rej) => myCtl.signal.addEventListener("abort", () => rej({code:"cancelled"})));
+  try{
+    const res = await Promise.race([ brain.ask(rules(), hist, {
+      signal: myCtl.signal,
+      onText: ({text}) => { wrap.classList.remove("thinking"); body.innerHTML = md(text);
+        if(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120) scroll.scrollTop = scroll.scrollHeight; }
+    }), stop ]);
+    c.turns.push({role:"assistant", content:res.text, note: res.truncated ? "Réponse coupée : demande une suite." : undefined});
+    if(voiceOpen){ vtext.textContent = plain(res.text); if(TTS.available()) TTS.speak(res.text); else setV("idle","Je t'écoute quand tu veux"); }
+    else if(S.autoRead && TTS.available()) TTS.speak(res.text);
+  }catch(e){
+    const code = e && e.code;
+    if(code==="not_granted" || code==="sampling_disabled") sample = null;
+    if(voiceOpen) setV("idle", code==="cancelled" ? "Je t'écoute quand tu veux" : errText(e), "");
+    if(e && e.text && code!=="refused") c.turns.push({role:"assistant", content:e.text, note: code==="cancelled" ? "Arrêté." : "Réponse interrompue."});
+    else if(code!=="cancelled") c.turns.push({role:"assistant", content:"", note: errText(e)});
+    else c.turns.pop();
+  }finally{
+    ctl = null; save(); render(); updateBanner();
+    if(!voiceOpen) input.focus();
+  }
+}
+
+/* =====================================================================
+   6. VOIX — synthèse (TTS) et reconnaissance (STT), avec repli
+   ===================================================================== */
+var voiceOpen = false;
+const voiceEl=$("voice"), vstate=$("vstate"), vtext=$("vtext"), talkBtn=$("talkBtn"), micBtn=$("micBtn");
+let voices = [];
+const webTTS = "speechSynthesis" in window;
+function pickVoices(){ try{ voices = speechSynthesis.getVoices(); }catch(e){} fillVoices(); }
+if(webTTS){ pickVoices(); try{ speechSynthesis.onvoiceschanged = pickVoices; }catch(e){} }
+function plain(s){ return s.replace(/```[\s\S]*?```/g," (bloc de code) ").replace(/[`*#>_]/g,"").replace(/^\s*[-•]\s+/gm,"").trim(); }
+function detectLang(text){ return /[àâçéèêëîïôûùüœ]|\b(le|la|les|et|est|une|des|je|tu)\b/i.test(text) ? "fr" : "en"; }
+
+const TTS = {
+  engine(){
+    if(S.tts==="native") return Bridge.available && Native.tts ? "native" : null;
+    if(S.tts==="web") return webTTS ? "web" : null;
+    return (Bridge.available && Native.tts) ? "native" : (webTTS ? "web" : null);
+  },
+  available(){ return !!this.engine(); },
+  speak(text){
+    const eng = this.engine(); if(!eng) return;
+    const said = plain(text); const lang = detectLang(text)==="fr" ? "fr-FR" : "en-US";
+    if(eng==="native"){
+      Bridge.call("speak", {text:said, lang, rate:S.rate}, 10000).catch(() => onSpeechEnd());
+      return;
+    }
+    try{
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(said);
+      u.lang = lang;
+      const l2 = lang.slice(0,2);
+      const chosen = S.voiceName && voices.find(v => v.name===S.voiceName);
+      const v = chosen || voices.find(v => v.lang && v.lang.toLowerCase().startsWith(l2) && /natural|premium|enhanced|google/i.test(v.name)) || voices.find(v => v.lang && v.lang.toLowerCase().startsWith(l2));
+      if(v){ u.voice = v; if(chosen) u.lang = v.lang; }
+      u.rate = S.rate;
+      u.onstart = onSpeechStart; u.onend = onSpeechEnd; u.onerror = onSpeechEnd;
+      speechSynthesis.speak(u);
+    }catch(e){}
+  },
+  stop(){
+    if(Bridge.available && Native.tts) Bridge.call("stopSpeaking", {}, 5000).catch(()=>{});
+    if(webTTS){ try{ speechSynthesis.cancel(); }catch(e){} }
+  }
+};
+Bridge.on("speechStart", () => onSpeechStart());
+Bridge.on("speechEnd", () => onSpeechEnd());
+function onSpeechStart(){ if(voiceOpen) setV("speak", (S.name||"Jarvis") + " parle…"); }
+function onSpeechEnd(){
+  if(!(voiceOpen && voiceEl.dataset.state==="speak")) return;
+  setV("idle","Je t'écoute quand tu veux");
+  if(S.handsFree && STT.engine() && !ctl) setTimeout(() => { if(voiceOpen && !STT.active && !ctl) talk(); }, 350);
+}
+function hush(){ TTS.stop(); if(voiceOpen && voiceEl.dataset.state==="speak") setV("idle","Je t'écoute quand tu veux"); }
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let webDenied = false;
+const STT = {
+  active: null,                   // écoute en cours : { stop() }
+  engine(){
+    if(S.stt==="keyboard") return null;
+    if(S.stt==="native") return Bridge.available && Native.stt ? "native" : null;
+    if(S.stt==="web") return SR && !webDenied ? "web" : null;
+    if(Bridge.available && Native.stt) return "native";
+    return SR && !webDenied ? "web" : null;
+  },
+  // h = { start(), partial(texte), end(texteFinal), fail(message) }
+  listen(h){
+    if(this.active){ this.active.stop(); return; }
+    const eng = this.engine();
+    if(!eng){ h.fail && h.fail(this.reason()); return; }
+    hush();
+    let done = false, finalText = "";
+    const finish = () => { if(done) return; done = true; this.active = null; offs.forEach(f => f()); h.end(finalText.trim()); };
+    const offs = [];
+    if(eng==="native"){
+      offs.push(Bridge.on("dictation", d => { const t = String((d && d.text) || ""); if(d && d.final) finalText = t; h.partial && h.partial(t); }));
+      offs.push(Bridge.on("dictationEnd", finish));
+      offs.push(Bridge.on("dictationError", d => { if(d && d.message==="permission") h.fail && h.fail("Autorise le micro pour l'app, puis réessaie."); finish(); }));
+      this.active = { stop(){ Bridge.call("stopDictation", {}, 5000).catch(finish); } };
+      Bridge.call("startDictation", {lang:S.lang}, 10000).then(() => { if(!done) h.start && h.start(); }).catch(err => { h.fail && h.fail(err.message); finish(); });
+      return;
+    }
+    let rec;
+    try{ rec = new SR(); }catch(e){ webDenied = true; h.fail && h.fail(this.reason()); return; }
+    rec.lang = S.lang; rec.interimResults = true; rec.continuous = false;
+    rec.onresult = ev => {
+      let interim = "";
+      for(let i=ev.resultIndex;i<ev.results.length;i++){ const r=ev.results[i]; if(r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
+      h.partial && h.partial(finalText + interim);
+    };
+    rec.onerror = ev => { if(["not-allowed","service-not-allowed","audio-capture"].includes(ev.error)){ webDenied = true; h.fail && h.fail(this.reason()); } };
+    rec.onend = finish;
+    this.active = { stop(){ try{ rec.stop(); }catch(e){ finish(); } } };
+    try{ rec.start(); h.start && h.start(); }catch(e){ this.active = null; webDenied = true; h.fail && h.fail(this.reason()); }
+  },
+  abort(){ if(this.active) this.active.stop(); },
+  reason(){
+    if(S.stt==="keyboard") return "Tu as choisi la dictée du clavier : utilise le micro de ton clavier.";
+    if(S.stt==="native" && !Bridge.available) return "La reconnaissance Android n'est disponible que dans l'app Jarvis.";
+    if(webDenied) return "Le micro du navigateur est bloqué ici. Dans l'app Android, utilise le pont natif ; sinon, la dictée du clavier.";
+    if(!SR) return "Ce navigateur ne sait pas reconnaître la voix. Dans l'app Android, utilise le pont natif ; sinon, la dictée du clavier.";
+    return "Micro indisponible.";
+  }
+};
+function cleanWake(t){ return t.replace(/^\s*(ok\s+|hé\s+|hey\s+|eh\s+)?jarvis[\s,.!:]*/i, "").trim(); }
+
+function setV(state, label, text){
+  if(!voiceOpen) return;
+  voiceEl.dataset.state = state; vstate.textContent = label;
+  if(text !== undefined) vtext.textContent = text;
+  talkBtn.setAttribute("aria-pressed", String(state==="listen"));
+  $("talkLabel").textContent = state==="listen" ? "Terminer" : "Parler";
+}
+function linkStatus(){
+  const el = $("vlink"); el.textContent = "";
+  const brainOk = Brains[S.brain].status()[0] !== "bad";
+  [["Cerveau", brainOk], ["Micro", !!STT.engine()], ["Voix", TTS.available()]].forEach(([label, ok]) => {
+    const s = document.createElement("span");
+    const i = document.createElement("i"); i.className = ok ? "dotok" : "dotoff";
+    s.append(i, document.createTextNode(label + (ok ? " : actif" : " : indisponible")));
+    el.append(s);
+  });
+}
+function refreshMicUI(){
+  const ok = !!STT.engine();
+  micBtn.hidden = !ok;
+  talkBtn.hidden = !ok; $("handsBtn").hidden = !ok; $("vtip").hidden = ok;
+  if(voiceOpen) linkStatus();
+}
+function talk(){
+  STT.listen({
+    start: () => setV("listen","Je t'écoute…",""),
+    partial: t => { vtext.textContent = t; },
+    end: t => {
+      const said = cleanWake(t);
+      if(said && !ctl) send(said);
+      else if(!ctl) setV("idle", t ? "Oui ? Je t'écoute quand tu veux" : (S.handsFree ? "Conversation en pause. Appuie sur Parler pour reprendre." : "Je n'ai rien entendu. Réessaie."));
+    },
+    fail: msg => { refreshMicUI(); setV("idle", "Micro indisponible", msg); }
+  });
+}
+micBtn.onclick = () => STT.listen({
+  start: () => micBtn.classList.add("live"),
+  partial: t => { input.value = t; grow(); },
+  end: t => { micBtn.classList.remove("live"); if(t){ input.value = t; grow(); input.focus(); } },
+  fail: msg => { micBtn.classList.remove("live"); refreshMicUI(); showBanner(msg); }
+});
+talkBtn.onclick = talk;
+function syncHands(){ $("handsBtn").setAttribute("aria-pressed", String(!!S.handsFree)); $("sHands").checked = !!S.handsFree; }
+$("handsBtn").onclick = () => { S.handsFree = !S.handsFree; saveS(); syncHands(); };
+$("vform").addEventListener("submit", e => {
+  e.preventDefault(); const f=$("vinput"); const t=f.value.trim(); if(!t || ctl) return;
+  f.value=""; vtext.textContent=t; send(t);
+});
+$("hushBtn").onclick = () => { if(ctl) ctl.abort(); hush(); };
+function openVoice(){
+  voiceOpen = true; voiceEl.hidden = false; setV("idle","Je t'écoute quand tu veux",""); syncHands(); refreshMicUI(); linkStatus();
+  if(STT.engine()) talkBtn.focus(); else $("vinput").focus();
+  if(!TTS.available()) vtext.textContent = "La lecture à voix haute n'est pas disponible sur cet appareil.";
+}
+function closeVoice(){ STT.abort(); hush(); voiceOpen = false; voiceEl.hidden = true; $("voiceBtn").focus(); }
+$("voiceBtn").onclick = openVoice;
+$("closeVoice").onclick = closeVoice;
+
+/* =====================================================================
+   7. INTERFACE DE BASE
+   ===================================================================== */
+function showBanner(t){ banner.textContent = t; banner.hidden = false; }
+function updateBanner(){
+  const [kind, msg] = Brains[S.brain].status();
+  $("engineChip").textContent = Brains[S.brain].label;
+  if(kind==="bad"){
+    banner.textContent = msg + " ";
+    const b = document.createElement("button"); b.type="button"; b.textContent="Ouvrir les paramètres"; b.onclick=openSet;
+    banner.append(b); banner.hidden = false;
+  } else banner.hidden = true;
+}
+form.addEventListener("submit", e => {
+  e.preventDefault();
+  if(ctl){ ctl.abort(); return; }
+  const t = input.value.trim(); if(!t) return;
+  input.value = ""; grow(); send(t);
+});
+input.addEventListener("keydown", e => { if(e.key==="Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); form.requestSubmit(); } });
+function grow(){ input.style.height="auto"; input.style.height=Math.min(input.scrollHeight,200)+"px"; updateSend(); }
+input.addEventListener("input", grow);
+$("chips").addEventListener("click", e => { const b=e.target.closest("button"); if(!b) return; input.value=b.textContent+" : "; grow(); input.focus(); });
+$("newBtn").onclick = () => { if(ctl) return; current=null; app.classList.remove("nav"); render(); input.focus(); };
+$("menuBtn").onclick = () => app.classList.add("nav");
+$("scrim").onclick = () => app.classList.remove("nav");
+$("engineChip").onclick = () => openSet();
+document.addEventListener("keydown", e => { if(e.key==="Escape"){ if(!sheet.hidden) closeSet(); else if(voiceOpen) closeVoice(); } });
+
+/* =====================================================================
+   8. PARAMÈTRES
+   ===================================================================== */
+const sheet = $("sheet");
+const hostTheme = document.documentElement.getAttribute("data-theme");
+function setStatus(id, kind, msg){ const el=$(id); el.className = "status" + (kind ? " " + kind : ""); el.textContent = msg; }
+function fillVoices(){
+  const sel = $("sVoice"); if(!sel) return;
+  sel.textContent = "";
+  const auto = document.createElement("option"); auto.value=""; auto.textContent="Automatique (selon la langue)"; sel.append(auto);
+  voices.filter(v => /^(fr|en)/i.test(v.lang || "")).forEach(v => {
+    const o = document.createElement("option"); o.value=v.name; o.textContent=v.name + " (" + v.lang + ")"; sel.append(o);
+  });
+  sel.value = S.voiceName || ""; if(sel.value !== (S.voiceName || "")) sel.value = "";
+}
+function renderSkills(){
+  const box = $("skills"); box.textContent = "";
+  Skills.forEach(s => {
+    const row = document.createElement("label"); row.className="skill"; row.htmlFor = "sk-" + s.id;
+    const span = document.createElement("span");
+    const b = document.createElement("b"); b.textContent = s.name;
+    const sm = document.createElement("small"); sm.textContent = "v" + (s.version || "1.0.0") + " · " + (s.category || "général");
+    span.append(b, sm);
+    const cb = document.createElement("input"); cb.type="checkbox"; cb.id="sk-" + s.id; cb.checked = skillOn(s);
+    cb.onchange = () => { S.skills[s.id] = cb.checked; saveS(); };
+    row.append(span, cb); box.append(row);
+  });
+  setStatus("skillStatus", "", Skills.filter(skillOn).length + " compétence(s) active(s) sur " + Skills.length + ".");
+}
+function renderDiag(){
+  const d = $("diag"); d.textContent = "";
+  [["Pont Android", Bridge.available ? (Native.version ? "relié (v" + Native.version + ")" : "relié") : "absent", Bridge.available],
+   ["Claude", sample ? "disponible" : "indisponible", !!sample],
+   ["Dictée Android", Native.stt ? "oui" : "non", Native.stt],
+   ["Voix Android", Native.tts ? "oui" : "non", Native.tts],
+   ["Cerveau local", Native.local ? "prêt" : "non chargé", Native.local],
+   ["Micro du navigateur", SR ? (webDenied ? "bloqué" : "présent") : "absent", !!SR && !webDenied],
+   ["Voix du navigateur", webTTS ? voices.length + " voix" : "absente", webTTS],
+   ["Micro utilisé", STT.engine() === "native" ? "Android" : STT.engine() === "web" ? "Navigateur" : "Clavier", !!STT.engine()]
+  ].forEach(([k, v, ok]) => {
+    const dt = document.createElement("dt"); dt.textContent = k;
+    const dd = document.createElement("dd"); const i = document.createElement("i"); i.className = ok ? "dotok" : "dotoff";
+    dd.append(i, document.createTextNode(v)); d.append(dt, dd);
+  });
+}
+function applySettings(){
+  if(S.theme==="system"){ if(hostTheme) document.documentElement.setAttribute("data-theme", hostTheme); else document.documentElement.removeAttribute("data-theme"); }
+  else document.documentElement.setAttribute("data-theme", S.theme);
+  document.body.style.fontSize = S.size + "px";
+  document.documentElement.style.setProperty("--read", (S.size + 2) + "px");
+  const n = S.name || "Jarvis";
+  document.querySelectorAll(".aname").forEach(b => b.textContent = n);
+  input.placeholder = "Écris à " + n + "…";
+  document.title = n;
+  [["themeSeg","theme"],["sizeSeg","size"],["tierSeg","tier"],["brainSeg","brain"]].forEach(([id,k]) =>
+    $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v===String(S[k])))));
+  document.querySelectorAll("[data-brain]").forEach(el => el.hidden = el.dataset.brain !== S.brain);
+  const [kind, msg] = Brains[S.brain].status(); setStatus("brainStatus", kind==="bad" ? "bad" : kind, msg);
+  $("voiceField").hidden = TTS.engine() !== "web";
+  const eng = STT.engine();
+  setStatus("sttStatus", eng ? "ok" : "bad", eng==="native" ? "Micro : dictée Android de l'app." : eng==="web" ? "Micro : reconnaissance du navigateur." : STT.reason());
+  updateBanner(); refreshMicUI();
+}
+function openSet(){
+  $("sName").value=S.name; $("sCustom").value=S.custom;
+  $("gKey").value=S.gemini.key; $("gModel").value=S.gemini.model;
+  $("sStt").value=S.stt; $("sLang").value=S.lang; $("sTts").value=S.tts;
+  $("sRate").value=S.rate; $("rateOut").textContent="×"+Number(S.rate).toFixed(1);
+  $("sAuto").checked=S.autoRead; $("sShort").checked=S.voiceShort; syncHands();
+  $("testVoice").disabled = !TTS.available();
+  fillVoices(); renderSkills(); renderDiag(); applySettings();
+  sheet.hidden = false; $("setClose").focus();
+}
+function closeSet(){ sheet.hidden = true; $("setBtn").focus(); }
+$("setBtn").onclick = openSet;
+$("setClose").onclick = closeSet;
+sheet.addEventListener("click", e => { if(e.target===sheet) closeSet(); });
+[["themeSeg","theme",String],["sizeSeg","size",Number],["tierSeg","tier",String],["brainSeg","brain",String]].forEach(([id,k,cast]) =>
+  $(id).addEventListener("click", e => { const b=e.target.closest("button"); if(!b) return; S[k]=cast(b.dataset.v); saveS(); applySettings(); }));
+$("sName").addEventListener("input", e => { S.name = e.target.value.trim().slice(0,24) || "Jarvis"; saveS(); applySettings(); });
+$("sCustom").addEventListener("input", e => { S.custom = e.target.value.slice(0,1500); saveS(); });
+$("cSave").onclick = async () => {
+  const k = $("cKey").value.trim();
+  if(!k){ setStatus("cStatus","bad","Colle d'abord ta clé."); return; }
+  if(!Bridge.available){ setStatus("cStatus","bad","Disponible seulement dans l'app Android."); return; }
+  try{
+    await Bridge.call("setClaudeKey", {key:k}, 10000);
+    $("cKey").value = ""; Native.claude = true; Native.claudeKey = true;
+    setStatus("cStatus","ok","Clé enregistrée."); applySettings(); updateBanner();
+  }catch(e){ setStatus("cStatus","bad", e.message); }
+};
+$("gKey").addEventListener("input", e => { S.gemini.key = e.target.value.trim(); saveS(); applySettings(); });
+$("gModel").addEventListener("input", e => { S.gemini.model = e.target.value.trim() || DEF.gemini.model; saveS(); });
+$("gShow").onclick = () => { const k=$("gKey"); const show = k.type==="password"; k.type = show ? "text" : "password"; $("gShow").textContent = show ? "Masquer" : "Afficher"; };
+$("gTest").onclick = async () => {
+  const b=$("gTest"); b.disabled = true; setStatus("gStatus","","Test en cours…");
+  try{ const r = await Brains.gemini.ask("Réponds seulement : OK", [{role:"user", content:"Test de connexion"}], {}); setStatus("gStatus","ok","Connexion réussie. Réponse : " + r.text.slice(0,60)); }
+  catch(e){ setStatus("gStatus","bad", errText(e)); }
+  finally{ b.disabled = false; }
+};
+$("localLoad").onclick = async () => {
+  if(!Bridge.available){ setStatus("localStatus","bad","Disponible seulement dans l'app Android."); return; }
+  setStatus("localStatus","","Chargement du cerveau local…");
+  try{ const r = await Bridge.call("loadLocal", {}, 600000); Native.local = !!(r && r.ready !== false); setStatus("localStatus", Native.local ? "ok" : "bad", (r && r.message) || (Native.local ? "Cerveau local prêt." : "Échec du chargement.")); }
+  catch(e){ setStatus("localStatus","bad", e.message); }
+  applySettings();
+};
+$("localCheck").onclick = async () => {
+  if(!Bridge.available){ setStatus("localStatus","bad","Disponible seulement dans l'app Android."); return; }
+  try{ const r = await Bridge.call("localStatus", {}, 10000); Native.local = !!(r && r.ready); setStatus("localStatus", Native.local ? "ok" : "", (r && r.message) || (Native.local ? "Cerveau local prêt." : "Pas encore chargé.")); }
+  catch(e){ setStatus("localStatus","bad", e.message); }
+  applySettings();
+};
+Bridge.on("localProgress", d => { if(d) setStatus("localStatus","", d.message || ("Chargement : " + Math.round((d.progress||0)*100) + " %")); });
+$("sStt").addEventListener("change", e => { S.stt = e.target.value; webDenied = false; saveS(); applySettings(); renderDiag(); });
+$("sLang").addEventListener("change", e => { S.lang = e.target.value; saveS(); });
+$("sTts").addEventListener("change", e => { S.tts = e.target.value; saveS(); applySettings(); $("testVoice").disabled = !TTS.available(); });
+$("micTest").onclick = () => {
+  setStatus("micStatus","","Parle maintenant…");
+  STT.listen({
+    start: () => setStatus("micStatus","","J'écoute… dis une phrase."),
+    partial: t => setStatus("micStatus","","« " + t + " »"),
+    end: t => setStatus("micStatus", t ? "ok" : "bad", t ? "Micro OK. J'ai entendu : « " + t + " »" : "Je n'ai rien entendu."),
+    fail: msg => { setStatus("micStatus","bad", msg); applySettings(); renderDiag(); }
+  });
+};
+$("sRate").addEventListener("input", e => { S.rate = Number(e.target.value); $("rateOut").textContent = "×" + S.rate.toFixed(1); saveS(); });
+$("sVoice").addEventListener("change", e => { S.voiceName = e.target.value; saveS(); });
+$("sHands").addEventListener("change", e => { S.handsFree = e.target.checked; saveS(); syncHands(); });
+$("sAuto").addEventListener("change", e => { S.autoRead = e.target.checked; saveS(); });
+$("sShort").addEventListener("change", e => { S.voiceShort = e.target.checked; saveS(); });
+$("testVoice").onclick = () => TTS.speak("Bonjour, je suis " + (S.name || "Jarvis") + ". Voici ma voix.");
+$("skillSync").onclick = async () => {
+  if(!Bridge.available){ setStatus("skillStatus","","Catalogue de base : " + Skills.length + " compétence(s). La synchronisation se fait dans l'app Android."); return; }
+  setStatus("skillStatus","","Synchronisation…");
+  try{ await syncSkills(); setStatus("skillStatus","ok","Catalogue synchronisé : " + Skills.length + " compétence(s)."); renderSkills(); }
+  catch(e){ setStatus("skillStatus","bad", e.message); }
+};
+async function syncSkills(){
+  const r = await Bridge.call("getSkills", {}, 15000);
+  const arr = (r && Array.isArray(r.skills)) ? r.skills : [];
+  arr.forEach(x => {
+    if(!x || !x.id) return;
+    const s = { id:String(x.id), name:String(x.name || x.id), version:String(x.version || "1.0.0"), category:String(x.category || "général"), prompt:String(x.prompt || "") };
+    const i = Skills.findIndex(k => k.id === s.id);
+    if(i >= 0) Skills[i] = Object.assign({}, Skills[i], s, { prompt: s.prompt || Skills[i].prompt }); else Skills.push(s);
+  });
+}
+$("diagRefresh").onclick = async () => { await probeNative(); renderDiag(); applySettings(); };
+$("copyCfg").onclick = async () => {
+  const safe = JSON.parse(JSON.stringify(S)); if(safe.gemini.key) safe.gemini.key = "(masquée)";
+  const txt = JSON.stringify(safe, null, 2);
+  try{ await navigator.clipboard.writeText(txt); setStatus("dataStatus","ok","Configuration copiée (sans ta clé)."); }
+  catch(e){ setStatus("dataStatus","", txt); }
+};
+let wipeArmed = false;
+$("wipe").onclick = () => {
+  const b = $("wipe");
+  if(!wipeArmed){ wipeArmed = true; b.textContent = "Confirmer : tout supprimer"; setTimeout(() => { wipeArmed = false; b.textContent = "Supprimer toutes les discussions"; }, 4000); return; }
+  if(ctl) ctl.abort();
+  chats = []; current = null; save(); render(); wipeArmed = false;
+  b.textContent = "Supprimer toutes les discussions"; setStatus("dataStatus","ok","Discussions supprimées.");
+};
+
+/* =====================================================================
+   9. DÉMARRAGE
+   ===================================================================== */
+async function probeNative(){
+  if(!Bridge.available) return;
+  try{
+    const i = await Bridge.call("getInfo", {}, 5000);
+    Object.assign(Native, { stt:!!(i && i.stt), tts:!!(i && i.tts), local:!!(i && i.local), skills:!!(i && i.skills), claude:!!(i && i.claude), claudeKey:!!(i && i.claudeKey), version:String((i && i.version) || "") });
+    if(Native.skills) await syncSkills().catch(()=>{});
+  }catch(e){}
+}
+updateSend();
+render();
+applySettings();
+probeNative().then(() => { applySettings(); render(); });
+if(window.claude && window.claude.use){
+  window.claude.use("sample").then(s => { sample = s || null; applySettings(); }).catch(() => applySettings());
+}
+})();
+</script>
+
+</body>
+</html>
