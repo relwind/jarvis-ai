@@ -469,7 +469,7 @@ const DEF = {
   v: 2,
   name: "Jarvis", custom: "",
   brain: "claude",                       // "claude" | "gemini" | "local"
-  tier: "quick",                         // Claude : "quick" (Haiku) | "default" | "complex" (Sonnet)
+  tier: "default",                       // Claude : "quick" (Haiku, rapide) | "default" / "complex" (Sonnet, exercices)
   gemini: { key: "", model: "gemini-2.5-flash" },
   stt: "auto", lang: "fr-FR",            // stt : "auto" | "native" | "web" | "keyboard"
   tts: "auto", voiceName: "", rate: 1,   // tts : "auto" | "native" | "web"
@@ -598,6 +598,8 @@ const Brains = {
    4. COMPÉTENCES (skills) — catalogue de base + catalogue de l'app
    ===================================================================== */
 let Skills = [
+  {id:"tuteur", name:"Tuteur tout exercice", version:"1.1.0", category:"education",
+   prompt:"Tu sais résoudre tout type d'exercice : maths, physique, chimie, SVT, français, anglais, histoire, géographie, philosophie, informatique, économie. Reformule d'abord l'énoncé en une phrase, puis résous étape par étape, une idée par phrase, en justifiant chaque étape. Vérifie ton résultat, puis donne la réponse finale clairement après « Résultat : ». Si l'énoncé est incomplet ou mal transcrit, pose une seule question courte."},
   {id:"conversation", name:"Conversation naturelle", version:"1.0.0", category:"conversation",
    prompt:"Converse de façon naturelle et relance la discussion quand c'est utile."},
   {id:"coach-etude", name:"Coach d'étude", version:"1.0.0", category:"education",
@@ -613,7 +615,7 @@ function rules(){
   const on = Skills.filter(skillOn).filter(s => s.prompt);
   if(on.length) r += "\n\nCompétences actives :\n" + on.map(s => "- " + s.name + " : " + s.prompt).join("\n");
   if(S.custom.trim()) r += "\n\nInstructions de l'utilisateur à respecter :\n" + S.custom.trim();
-  if(voiceOpen && S.voiceShort) r += "\n\nMode vocal : ta réponse sera lue à voix haute. Réponds en 1 à 3 phrases parlées, sans Markdown, sans liste ni code, comme dans une conversation.";
+  if(voiceOpen && S.voiceShort) r += "\n\nMode vocal : ta réponse sera lue à voix haute dans une oreillette. Aucun Markdown, aucune liste, aucun tableau, aucun code, aucun émoji. Écris les nombres et les formules en toutes lettres (par exemple « x au carré plus deux x égale neuf »). Pour une question simple, réponds en 1 à 3 phrases. Pour un exercice, dis d'abord en une phrase ce que tu as compris, puis explique étape par étape avec des phrases courtes (une idée par phrase, en disant « Première étape », « Deuxième étape »…), puis donne le résultat après « Résultat : » et demande si tu dois répéter ou expliquer autrement.";
   return r;
 }
 
@@ -910,7 +912,7 @@ $("vform").addEventListener("submit", e => {
 $("hushBtn").onclick = () => { if(ctl) ctl.abort(); hush(); };
 function openVoice(){
   voiceOpen = true; voiceEl.hidden = false; setV("idle","Je t'écoute quand tu veux",""); syncHands(); refreshMicUI(); linkStatus();
-  if(STT.engine()) talkBtn.focus(); else $("vinput").focus();
+  if(STT.engine()){ talkBtn.focus(); setTimeout(() => { if(voiceOpen && !STT.active && !ctl) talk(); }, 400); } else $("vinput").focus();
   if(!TTS.available()) vtext.textContent = "La lecture à voix haute n'est pas disponible sur cet appareil.";
 }
 function closeVoice(){ STT.abort(); hush(); voiceOpen = false; voiceEl.hidden = true; $("voiceBtn").focus(); }
