@@ -27,6 +27,7 @@ object ClaudeClient {
         apiKey: String,
         model: String,
         history: List<Pair<String, String>>,
+        system: String? = null,
         onPartial: ((String) -> Unit)? = null,
         onNotice: (String) -> Unit
     ): GeminiReply {
@@ -34,7 +35,7 @@ object ClaudeClient {
         for (attempt in 1..3) {
             var partial = false
             try {
-                val text = generateOnce(apiKey, model, history) { soFar ->
+                val text = generateOnce(apiKey, model, history, system ?: SYSTEM_PROMPT) { soFar ->
                     partial = true
                     onPartial?.invoke(soFar)
                 }
@@ -56,12 +57,13 @@ object ClaudeClient {
         apiKey: String,
         model: String,
         history: List<Pair<String, String>>,
+        system: String,
         onText: (String) -> Unit
     ): String {
         // Claude veut des tours alternés qui commencent par l'utilisateur.
         val turns = ArrayList<Pair<String, String>>()
         for ((role, text) in history) {
-            val mapped = if (role == "model") "assistant" else "user"
+            val mapped = if (role == "model" || role == "assistant") "assistant" else "user"
             if (turns.isEmpty() && mapped != "user") continue
             if (turns.isNotEmpty() && turns.last().first == mapped) {
                 turns[turns.size - 1] = mapped to (turns.last().second + "\n" + text)
@@ -77,7 +79,7 @@ object ClaudeClient {
         val payload = JSONObject()
             .put("model", model)
             .put("max_tokens", 1500)
-            .put("system", SYSTEM_PROMPT)
+            .put("system", system)
             .put("messages", messages)
             .put("stream", true)
 
