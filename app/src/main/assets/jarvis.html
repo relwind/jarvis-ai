@@ -759,6 +759,7 @@ async function send(text){
    6. VOIX — synthèse (TTS) et reconnaissance (STT), avec repli
    ===================================================================== */
 var voiceOpen = false;
+let bargeOn = false, bargeConv = false, lastSpoken = "";
 const voiceEl=$("voice"), vstate=$("vstate"), vtext=$("vtext"), talkBtn=$("talkBtn"), micBtn=$("micBtn");
 let voices = [];
 const webTTS = "speechSynthesis" in window;
@@ -776,7 +777,7 @@ const TTS = {
   available(){ return !!this.engine(); },
   speak(text){
     const eng = this.engine(); if(!eng) return;
-    const said = plain(text); const lang = detectLang(text)==="fr" ? "fr-FR" : "en-US";
+    const said = plain(text); const lang = detectLang(text)==="fr" ? "fr-FR" : "en-US"; lastSpoken = said;
     if(eng==="native"){
       Bridge.call("speak", {text:said, lang, rate:S.rate}, 10000).catch(() => onSpeechEnd());
       return;
@@ -801,9 +802,15 @@ const TTS = {
 };
 Bridge.on("speechStart", () => onSpeechStart());
 Bridge.on("speechEnd", () => onSpeechEnd());
-function onSpeechStart(){ if(voiceOpen) setV("speak", (S.name||"Jarvis") + " parle…"); }
+function onSpeechStart(){
+  if(!voiceOpen) return;
+  setV("speak", (S.name||"Jarvis") + " parle…");
+  // Tu peux l'interrompre en parlant : on écoute pendant qu'il parle.
+  if(S.handsFree && STT.engine()==="native" && !STT.active && !ctl) talk({barge:true});
+}
 function onSpeechEnd(){
   if(!(voiceOpen && voiceEl.dataset.state==="speak")) return;
+  if(STT.active){ if(bargeOn){ bargeOn = false; bargeConv = true; } setV("listen","Je t'écoute…",""); return; }
   setV("idle","Je t'écoute quand tu veux");
   if(S.handsFree && STT.engine() && !ctl) setTimeout(() => { if(voiceOpen && !STT.active && !ctl) talk(); }, 350);
 }
@@ -825,7 +832,7 @@ const STT = {
     if(this.active){ this.active.stop(); return; }
     const eng = this.engine();
     if(!eng){ h.fail && h.fail(this.reason()); return; }
-    hush();
+    if(!h.keep) hush();
     let done = false, finalText = "";
     const finish = () => { if(done) return; done = true; this.active = null; offs.forEach(f => f()); h.end(finalText.trim()); };
     const offs = [];
@@ -884,16 +891,43 @@ function refreshMicUI(){
   talkBtn.hidden = !ok; $("handsBtn").hidden = !ok; $("vtip").hidden = ok;
   if(voiceOpen) linkStatus();
 }
-function talk(){
+function words(t){ return t.toLowerCase().replace(/[^a-zà-ÿ0-9\s]/g," ").split(/\s+/).filter(Boolean); }
+function isEcho(t){
+  const w = words(t); if(!w.length) return true;
+  const said = new Set(words(lastSpoken));
+  return w.filter(x => said.has(x)).length / w.length >= 0.6;
+}
+function talk(opts){
+  const barge = !!(opts && opts.barge);
+  if(barge) bargeOn = true;
   STT.listen({
-    start: () => setV("listen","Je t'écoute…",""),
-    partial: t => { vtext.textContent = t; },
+    keep: barge,
+    start: () => { if(!barge) setV("listen","Je t'écoute…",""); },
+    partial: t => {
+      if(bargeOn){
+        if(words(t).length < 3 || isEcho(t)) return;
+        bargeOn = false; TTS.stop(); setV("listen","Je t'écoute…","");
+      }
+      vtext.textContent = t;
+    },
     end: t => {
+      if(barge && bargeOn){
+        bargeOn = false;
+        if(voiceOpen && !ctl) setTimeout(() => { if(voiceOpen && !STT.active && !ctl && voiceEl.dataset.state==="speak") talk({barge:true}); }, 300);
+        return;
+      }
+      bargeOn = false;
       const said = cleanWake(t);
+      if(!said && bargeConv){
+        bargeConv = false;
+        if(voiceOpen && !ctl) setTimeout(() => { if(voiceOpen && !STT.active && !ctl) talk(); }, 300);
+        return;
+      }
+      bargeConv = false;
       if(said && !ctl) send(said);
       else if(!ctl) setV("idle", t ? "Oui ? Je t'écoute quand tu veux" : (S.handsFree ? "Conversation en pause. Appuie sur Parler pour reprendre." : "Je n'ai rien entendu. Réessaie."));
     },
-    fail: msg => { refreshMicUI(); setV("idle", "Micro indisponible", msg); }
+    fail: msg => { bargeOn = false; if(barge) return; refreshMicUI(); setV("idle", "Micro indisponible", msg); }
   });
 }
 micBtn.onclick = () => STT.listen({
