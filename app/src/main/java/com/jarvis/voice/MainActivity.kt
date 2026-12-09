@@ -144,7 +144,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 .put("skills", false)
                                 .put("claude", true)
                                 .put("claudeKey", ClaudeKeyStore.has(this@MainActivity))
-                                .put("version", "6")
+                                .put("version", "7")
                         )
                     }
                     "setClaudeKey" -> pool.execute {
@@ -206,6 +206,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             ClaudeClient.MODEL_FAST else ClaudeClient.MODEL_STRONG
         pool.execute {
             try {
+                val direct = VoiceCommands.handle(this@MainActivity, history)
+                if (direct != null) {
+                    resolve(id, JSONObject().put("text", direct))
+                    return@execute
+                }
                 val reply = ClaudeClient.generate(
                     key, model, history, system = system,
                     onPartial = { soFar -> emit("claudeText", JSONObject().put("text", soFar)) }
