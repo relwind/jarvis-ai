@@ -23,7 +23,17 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import org.nehuatl.llamacpp.LlamaHelper
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 
 /**
@@ -36,6 +46,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private companion object {
         const val PAGE = "file:///android_asset/jarvis.html"
         const val REQUEST_AUDIO = 2001
+        const val REQUEST_MODEL = 2002
         const val CLOSE_PANELS_JS =
             "(function(){var s=document.getElementById('sheet'),v=document.getElementById('voice')," +
             "a=document.getElementById('app');if(a&&a.classList.contains('nav')){a.classList.remove('nav');return true;}" +
@@ -62,6 +73,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var dictationSeq = 0
     private var partial = ""
     private val stopConversation = Runnable { ConversationService.stop(this@MainActivity) }
+
+    // ----- Cerveau local (Qwen3 en .gguf choisi par l'utilisateur) -----
+    private val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val localFlow = MutableSharedFlow<LlamaHelper.LLMEvent>(
+        replay = 0, extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private var llama: LlamaHelper? = null
+    @Volatile private var localReady = false
+    @Volatile private var localBusy = false
+    private var pendingModelId: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,11 +140,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             JSONObject()
                                 .put("stt", SpeechRecognizer.isRecognitionAvailable(this@MainActivity))
                                 .put("tts", true)
-                                .put("local", false)
+                                .put("local", localReady)
                                 .put("skills", false)
                                 .put("claude", true)
                                 .put("claudeKey", ClaudeKeyStore.has(this@MainActivity))
-                                .put("version", "5")
+                                .put("version", "6")
                         )
                     }
                     "setClaudeKey" -> pool.execute {
@@ -147,6 +168,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                     "startDictation" -> ui.post { beginDictation(id, args.optString("lang", "fr-FR")) }
                     "stopDictation" -> ui.post { stopDictation(id) }
+                    "loadLocal" -> ui.post { loadLocalModel(id) }
+                    "localStatus" -> resolve(
+                        id,
+                        JSONObject().put("ready", localReady)
+                            .put("message", if (localReady) "Cerveau local prêt." else "Pas encore chargé.")
+                    )
+                    "localGenerate" -> generateLocally(id, args)
                     "getSkills" -> resolve(id, JSONObject().put("skills", org.json.JSONArray()))
                     else -> reject(id, "Fonction inconnue : $method")
                 }
@@ -185,6 +213,160 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 resolve(id, JSONObject().put("text", reply.text))
             } catch (error: Exception) {
                 reject(id, error.message ?: "Claude n'a pas répondu.")
+            }
+        }
+    }
+
+    // ---------- Cerveau local ----------
+
+    private fun loadLocalModel(id: String) {
+        if (localReady) {
+            resolve(id, JSONObject().put("ready", true).put("message", "Cerveau local prêt."))
+            return
+        }
+        val saved = getSharedPreferences("jarvis_local", MODE_PRIVATE).getString("model_uri", null)
+        if (saved != null) {
+            startLocalLoad(id, saved)
+            return
+        }
+        pendingModelId = id
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_MODEL)
+        } catch (_: Exception) {
+            pendingModelId = null
+            reject(id, "Impossible d'ouvrir le sélecteur de fichiers.")
+        }
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_MODEL) return
+        val id = pendingModelId ?: return
+        pendingModelId = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            resolve(id, JSONObject().put("ready", false).put("message", "Aucun fichier choisi."))
+            return
+        }
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) { }
+        getSharedPreferences("jarvis_local", MODE_PRIVATE).edit().putString("model_uri", uri.toString()).apply()
+        startLocalLoad(id, uri.toString())
+    }
+
+    private fun startLocalLoad(id: String, uri: String) {
+        emit("localProgress", JSONObject().put("message", "Chargement du cerveau local… (jusqu'à une minute)"))
+        pool.execute {
+            try {
+                val helper = LlamaHelper(contentResolver, localScope, localFlow)
+                llama = helper
+                helper.load(path = uri, contextLength = 2048) {
+                    localReady = true
+                    resolve(id, JSONObject().put("ready", true).put("message", "Cerveau local prêt."))
+                }
+            } catch (error: Throwable) {
+                localReady = false
+                getSharedPreferences("jarvis_local", MODE_PRIVATE).edit().remove("model_uri").apply()
+                reject(id, "Le modèle n'a pas pu être chargé : ${error.message ?: "erreur inconnue"}. Choisis à nouveau le fichier.")
+            }
+        }
+    }
+
+    /** Format de conversation de Qwen3, avec la « réflexion » désactivée pour répondre vite. */
+    private fun buildQwenPrompt(args: JSONObject): String {
+        val system = args.optString("system").take(1800)
+        val turns = ArrayList<Pair<String, String>>()
+        val array = args.optJSONArray("turns")
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val turn = array.optJSONObject(i) ?: continue
+                val content = turn.optString("content")
+                if (content.isNotBlank()) turns.add(turn.optString("role", "user") to content)
+            }
+        }
+        val kept = ArrayList<Pair<String, String>>()
+        var total = 0
+        for (turn in turns.asReversed()) {
+            val size = minOf(turn.second.length, 1200)
+            if (total + size > 2500 && kept.isNotEmpty()) break
+            kept.add(0, turn.first to turn.second.take(1200))
+            total += size
+        }
+        val sb = StringBuilder()
+        if (system.isNotBlank()) sb.append("<|im_start|>system\n").append(system).append("<|im_end|>\n")
+        for ((role, content) in kept) {
+            sb.append("<|im_start|>").append(if (role == "assistant") "assistant" else "user").append("\n")
+                .append(content).append("<|im_end|>\n")
+        }
+        sb.append("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+        return sb.toString()
+    }
+
+    private fun generateLocally(id: String, args: JSONObject) {
+        val helper = llama
+        if (!localReady || helper == null) {
+            reject(id, "Charge d'abord le cerveau local dans les paramètres.")
+            return
+        }
+        if (localBusy) {
+            reject(id, "Le cerveau local est déjà en train de répondre.")
+            return
+        }
+        val prompt = buildQwenPrompt(args)
+        localBusy = true
+        pool.execute {
+            val text = StringBuilder()
+            val done = CountDownLatch(1)
+            var problem: String? = null
+            val collector = localScope.launch {
+                localFlow.collect { event ->
+                    when (event) {
+                        is LlamaHelper.LLMEvent.Ongoing -> {
+                            text.append(event.word)
+                            if (text.contains("<|im_end|>") || text.length > 1200) {
+                                try { helper.abort() } catch (_: Throwable) { }
+                                done.countDown()
+                            }
+                        }
+                        is LlamaHelper.LLMEvent.Done -> done.countDown()
+                        is LlamaHelper.LLMEvent.Error -> {
+                            problem = event.message.toString()
+                            done.countDown()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            try {
+                Thread.sleep(150)
+                localScope.launch { helper.predict(prompt) }
+                val finished = done.await(240, TimeUnit.SECONDS)
+                if (!finished) try { helper.abort() } catch (_: Throwable) { }
+                try { helper.stopPrediction() } catch (_: Throwable) { }
+                var out = text.toString()
+                val end = out.indexOf("<|im_end|>")
+                if (end >= 0) out = out.substring(0, end)
+                val think = out.lastIndexOf("</think>")
+                if (think >= 0) out = out.substring(think + 8)
+                out = out.replace("<think>", "").trim()
+                val error = problem
+                if (out.isBlank()) {
+                    reject(id, error ?: "Le cerveau local n'a rien répondu.")
+                } else {
+                    resolve(id, JSONObject().put("text", out).put("truncated", !finished))
+                }
+            } catch (error: Throwable) {
+                reject(id, error.message ?: "Le cerveau local a échoué.")
+            } finally {
+                collector.cancel()
+                localBusy = false
             }
         }
     }
@@ -439,6 +621,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ConversationService.stop(this)
         releaseDictation()
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) { }
+        try { llama?.abort() } catch (_: Throwable) { }
+        try { llama?.release() } catch (_: Throwable) { }
+        localScope.cancel()
         pool.shutdown()
         web.destroy()
         super.onDestroy()
