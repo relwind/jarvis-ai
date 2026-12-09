@@ -33,6 +33,14 @@ android {
     }
 }
 
+configurations.all {
+    resolutionStrategy {
+        // androidx.core 1.18 exige un outil de build plus récent : on garde une version compatible.
+        force("androidx.core:core:1.15.0")
+        force("androidx.core:core-ktx:1.15.0")
+    }
+}
+
 dependencies {
     // Cerveau local : moteur llama.cpp pour les fichiers .gguf (arm64).
     implementation("io.github.ljcamargo:llamacpp-kotlin:0.4.0")
