@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="jarvis_accessibility_description">Permet à JARVIS de lire le texte affiché dans l\'application ouverte, pour te le lire ou t\'aider, et de revenir à l\'accueil quand tu le demandes.</string>
+</resources>
